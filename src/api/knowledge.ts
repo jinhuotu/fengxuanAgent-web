@@ -1,8 +1,11 @@
 /** 本人知识库、文档与会话选库接口。 */
 import http from '@/api/http'
+import type { AxiosProgressEvent } from 'axios'
 import type { ApiResponse } from '@/types/api'
 import type { ChatSession } from '@/types/chat'
-import { isVideoFilename } from '@/utils/knowledgeFileType'
+import {
+  isImageFilename, isVideoFilename, VIDEO_PARSE_MINUTES, VIDEO_QUEUE_MINUTES, VIDEO_RECEIVE_MINUTES,
+} from '@/utils/knowledgeFileType'
 import type {
   KnowledgeBase, KnowledgeBaseCreate, KnowledgeBaseDeleteResult, KnowledgeChunkDetail, KnowledgeChunkPage,
   KnowledgeDocument, KnowledgeDocumentCreate, KnowledgeDocumentDeleteResult, KnowledgeFileType, KnowledgePage,
@@ -17,7 +20,19 @@ const FILE_TYPES_PATH = '/file-types'
 const CHUNKS_PATH = '/chunks'
 const MANAGEMENT_REQUEST = { suppressErrorMessage: true, redirectOnUnauthorized: true }
 const FILE_UPLOAD_TIMEOUT_MS = 60000
-const VIDEO_UPLOAD_TIMEOUT_MS = 600000
+const MILLISECONDS_PER_MINUTE = 60000
+const IMAGE_UPLOAD_TIMEOUT_MS = 180000
+const VIDEO_UPLOAD_TIMEOUT_MS =
+  (VIDEO_RECEIVE_MINUTES + VIDEO_QUEUE_MINUTES + VIDEO_PARSE_MINUTES) * MILLISECONDS_PER_MINUTE + FILE_UPLOAD_TIMEOUT_MS
+
+// 做什么：为不同类型的上传保留服务端等待和返回结果的时间
+// 入参：浏览器所选文件名
+// 返回：Axios 的端到端等待毫秒数
+function fileUploadTimeout(filename: string): number {
+  if (isVideoFilename(filename)) return VIDEO_UPLOAD_TIMEOUT_MS
+  if (isImageFilename(filename)) return IMAGE_UPLOAD_TIMEOUT_MS
+  return FILE_UPLOAD_TIMEOUT_MS
+}
 
 // 做什么：分页读取本人可用的知识库
 // 入参：从一开始的页码、每页条数及是否在登录失效时统一跳转
@@ -73,16 +88,18 @@ export async function uploadKnowledgeDocument(id: number, payload: KnowledgeDocu
 }
 
 // 做什么：将单个文件发给后端解析
-// 入参：知识库编号和浏览器所选文件
+// 入参：知识库编号、浏览器所选文件和可选的发送进度回调
 // 返回：已入库的文档；请求错误交给上传入口展示
-export async function uploadKnowledgeDocumentFile(id: number, file: File): Promise<KnowledgeDocument> {
+export async function uploadKnowledgeDocumentFile(
+  id: number, file: File, onUploadProgress?: (event: AxiosProgressEvent) => void,
+): Promise<KnowledgeDocument> {
   const body = new FormData()
   // 新手注意：FormData 像带标签的信封，浏览器根据字段自动设置 multipart 边界。
   body.append('file', file)
-  const timeout = isVideoFilename(file.name) ? VIDEO_UPLOAD_TIMEOUT_MS : FILE_UPLOAD_TIMEOUT_MS
+  const timeout = fileUploadTimeout(file.name)
   const response = await http.post<ApiResponse<KnowledgeDocument>>(
     `${KNOWLEDGE_BASES_PATH}/${id}${DOCUMENTS_PATH}${FILE_PATH}`, body,
-    { ...MANAGEMENT_REQUEST, timeout },
+    { ...MANAGEMENT_REQUEST, timeout, onUploadProgress },
   )
   return response.data.data
 }

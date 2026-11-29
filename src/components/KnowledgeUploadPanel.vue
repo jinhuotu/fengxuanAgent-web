@@ -3,6 +3,7 @@ import { onMounted, ref } from 'vue'
 import { listKnowledgeFileTypes } from '@/api/knowledge'
 import { KNOWLEDGE_FILE_ACCEPT, useKnowledgeFileUpload } from '@/composables/useKnowledgeFileUpload'
 import type { KnowledgeFileType } from '@/types/knowledge'
+import { VIDEO_PARSE_MINUTES, VIDEO_QUEUE_MINUTES } from '@/utils/knowledgeFileType'
 
 const props = defineProps<{ knowledgeBaseId: number; disabled?: boolean }>()
 const emit = defineEmits<{ uploaded: [] }>()
@@ -10,7 +11,7 @@ const fileInput = ref<HTMLInputElement>()
 const fileTypes = ref<KnowledgeFileType[]>([])
 const typesError = ref('')
 const dragging = ref(false)
-const { fileUploading, selectKnowledgeFile, uploadFile } = useKnowledgeFileUpload(
+const { fileUploading, videoProgress, selectKnowledgeFile, uploadFile } = useKnowledgeFileUpload(
   () => props.knowledgeBaseId, async () => { emit('uploaded') },
 )
 
@@ -53,8 +54,19 @@ onMounted(loadFileTypes)
       @keydown.space.prevent="openPicker" @dragover.prevent="dragging = true"
       @dragleave.prevent="dragging = false" @drop.prevent="handleDrop">
       <input ref="fileInput" type="file" :accept="KNOWLEDGE_FILE_ACCEPT" hidden @change="selectKnowledgeFile" />
-      <p class="drop-title">{{ fileUploading ? '正在上传并解析…' : '把文件拖到这里，或点击选择' }}</p>
-      <p class="drop-hint">单个视频不超过 200 MB，其他文件不超过 10 MB。视频解析较慢，请耐心等待</p>
+      <template v-if="videoProgress">
+        <p v-if="videoProgress.transferred" class="drop-title" role="status">视频已发送，等待排队或解析</p>
+        <template v-else>
+          <p class="drop-title">正在上传视频<span v-if="videoProgress.percent !== null"> {{ videoProgress.percent }}%</span></p>
+          <progress class="upload-progress" :value="videoProgress.percent ?? undefined" max="100" aria-label="视频上传进度" />
+          <p v-if="videoProgress.estimatedSeconds !== null" class="drop-hint">上传预计还需 {{ videoProgress.estimatedSeconds }} 秒</p>
+        </template>
+        <p class="drop-hint">发送后，排队最多 {{ VIDEO_QUEUE_MINUTES }} 分钟，解析最多 {{ VIDEO_PARSE_MINUTES }} 分钟</p>
+      </template>
+      <template v-else>
+        <p class="drop-title">{{ fileUploading ? '正在上传并解析…' : '把文件拖到这里，或点击选择' }}</p>
+        <p class="drop-hint">单个视频不超过 200 MB，其他文件不超过 10 MB。视频解析较慢，请耐心等待</p>
+      </template>
     </div>
 
     <p v-if="typesError" class="types-error">{{ typesError }}</p>
@@ -110,6 +122,11 @@ onMounted(loadFileTypes)
   color: var(--color-text-faint);
   font-size: 12px;
   text-align: center;
+}
+
+.upload-progress {
+  width: min(100%, 280px);
+  accent-color: var(--color-accent);
 }
 
 .types-error {

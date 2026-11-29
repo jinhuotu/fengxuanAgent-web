@@ -37,9 +37,9 @@ function uploader(testCase, upload = async () => {}) {
   const module = loadModule(uploadSource, {
     vue, 'element-plus': element, '@/composables/knowledgeManagement': management,
     '@/utils/knowledgeFileType': fileTypeModule,
-    '@/api/knowledge': { uploadKnowledgeDocumentFile: (id, file) => {
+    '@/api/knowledge': { uploadKnowledgeDocumentFile: (id, file, onUploadProgress) => {
       requests.push({ id, file })
-      return upload(id, file)
+      return upload(id, file, onUploadProgress)
     } },
   })
   const scope = vue.effectScope()
@@ -140,6 +140,48 @@ test('guides operators to prepare an unavailable media engine', async (testCase)
   assert.deepEqual(controls.refreshes, [])
 })
 
+// 做什么：视频发送进度与服务端处理阶段分别显示
+// 入参：视频文件、两次进度事件及可控的服务器响应
+// 返回：上传百分比、预计剩余或阶段切换不准确时失败
+test('tracks video upload progress until the server finishes parsing', async (testCase) => {
+  const pending = Promise.withResolvers()
+  let reportProgress
+  const controls = uploader(testCase, (_id, _file, onUploadProgress) => {
+    reportProgress = onUploadProgress
+    return pending.promise
+  })
+  const uploading = controls.uploadFile({ name: '长视频.mp4', size: 1000 })
+  reportProgress({ loaded: 420, total: 1000, estimated: 14.2 })
+  assert.deepEqual(controls.videoProgress.value, { percent: 42, estimatedSeconds: 15, transferred: false })
+  reportProgress({ loaded: 1000, total: 1000, estimated: 0 })
+  assert.deepEqual(controls.videoProgress.value, { percent: 100, estimatedSeconds: null, transferred: true })
+  assert.equal(controls.fileUploading.value, true)
+  pending.resolve()
+  assert.equal(await uploading, true)
+  reportProgress({ loaded: 1000, total: 1000 })
+  assert.equal(controls.videoProgress.value, null)
+})
+
+// 做什么：接收、排队和解析超时各提供对应的恢复提示
+// 入参：三个阶段的错误码和后端文案
+// 返回：文案错误、重复提示或列表被刷新时断言失败
+test('shows separate hints for video receive, queue and parse timeouts', async (testCase) => {
+  const examples = [
+    [408, 4012, '视频接收超时，请检查网络或压缩视频后重试'],
+    [503, 4011, '视频转写排队超时，请稍后重新上传'],
+    [408, 4009, '视频解析超时，请缩短或拆分视频后重试'],
+  ]
+  for (const [status, code, message] of examples) {
+    const failure = new axios.AxiosError('Request failed', undefined, undefined, undefined, {
+      status, data: { code, message: code === 4009 ? message : '服务器内部超时细节' },
+    })
+    const controls = uploader(testCase, () => Promise.reject(failure))
+    await controls.selectKnowledgeFile(fileSelection({ name: '截图.mp4', size: 100 }))
+    assert.deepEqual(controls.notices, [['error', message]])
+    assert.deepEqual(controls.refreshes, [])
+  }
+})
+
 // 做什么：核对上传 API 的路径、文件字段与超时
 // 入参：命名文件与记录 Axios 调用的替身
 // 返回：字段不是 file、丢失文件名或错误拆包时断言失败
@@ -164,10 +206,10 @@ test('posts the selected file as the multipart file field', async () => {
   assert.equal(config.timeout, 60000)
 })
 
-// 做什么：验证两种视频均使用十分钟请求时限
-// 入参：上传函数、Axios 替身和大小写混合的视频文件名
-// 返回：每次请求的超时值不等于 600 秒时断言失败
-test('uses a 600-second request timeout for MP4 and WebM', async () => {
+// 做什么：验证视频覆盖三段预算，图片有独立请求时限
+// 入参：上传函数、Axios 替身和大小写混合的媒体文件名
+// 返回：接收、排队和解析的总预算配置不符时断言失败
+test('uses separate request timeouts for videos and images', async () => {
   const timeouts = []
   const http = { __esModule: true, default: { post: async (_path, _form, config) => {
     timeouts.push(config.timeout)
@@ -178,5 +220,6 @@ test('uses a 600-second request timeout for MP4 and WebM', async () => {
   })
   await uploadKnowledgeDocumentFile(14, new File(['test'], '说明.MP4'))
   await uploadKnowledgeDocumentFile(14, new File(['test'], '说明.webm'))
-  assert.deepEqual(timeouts, [600000, 600000])
+  await uploadKnowledgeDocumentFile(14, new File(['test'], '说明.PNG'))
+  assert.deepEqual(timeouts, [1560000, 1560000, 180000])
 })
