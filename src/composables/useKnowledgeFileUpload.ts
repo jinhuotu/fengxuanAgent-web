@@ -1,7 +1,7 @@
 import { getCurrentScope, ref, type Ref } from 'vue'
 import { ElMessage } from 'element-plus'
 import { uploadKnowledgeDocumentFile } from '@/api/knowledge'
-import { knowledgeRequestMessage } from '@/composables/knowledgeManagement'
+import { knowledgeUploadRequestMessage } from '@/composables/knowledgeManagement'
 import { isVideoFilename, VIDEO_FILE_EXTENSIONS } from '@/utils/knowledgeFileType'
 
 // 新手注意：这里的后缀必须与后端已启用的通道保持一致，多写会被 415 拒绝。
@@ -33,7 +33,7 @@ function fileValidationError(file: File): string {
 
 // 做什么：提交校验通过的文件，只让仍在该库的页面呈现结果
 // 入参：库编号、所选文件和上传状态
-// 返回：无；成功后刷新，失败显示后端原文
+// 返回：无；成功后刷新，失败显示对应的处理引导
 async function submitKnowledgeFile(baseId: number, file: File, context: FileUploadContext): Promise<void> {
   context.uploading.value = true
   try {
@@ -42,7 +42,7 @@ async function submitKnowledgeFile(baseId: number, file: File, context: FileUplo
     ElMessage.success('文件已上传并完成解析')
     await context.refresh()
   } catch (error) {
-    if (context.isCurrent(baseId)) ElMessage.error(knowledgeRequestMessage(error, '上传文件失败，请重试'))
+    if (context.isCurrent(baseId)) ElMessage.error(knowledgeUploadRequestMessage(error))
   } finally {
     context.uploading.value = false
   }

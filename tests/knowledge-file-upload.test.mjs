@@ -127,6 +127,19 @@ test('shows the backend error unchanged when parsing fails', async (testCase) =>
   assert.equal(controls.fileUploading.value, false)
 })
 
+// 做什么：媒体引擎故障时提示服务端准备工具
+// 入参：包含服务端探测细节的 503/4010 响应
+// 返回：文案包含本机路径或缺少准备引导时断言失败
+test('guides operators to prepare an unavailable media engine', async (testCase) => {
+  const failure = new axios.AxiosError('Request failed', undefined, undefined, undefined, {
+    status: 503, data: { code: 4010, message: '探测路径 D:/tools/tesseract.exe' },
+  })
+  const controls = uploader(testCase, () => Promise.reject(failure))
+  await controls.selectKnowledgeFile(fileSelection({ name: '截图.png', size: 100 }))
+  assert.deepEqual(controls.notices, [['error', '服务器媒体引擎未就绪。请让服务维护人员运行媒体准备脚本后再上传']])
+  assert.deepEqual(controls.refreshes, [])
+})
+
 // 做什么：核对上传 API 的路径、文件字段与超时
 // 入参：命名文件与记录 Axios 调用的替身
 // 返回：字段不是 file、丢失文件名或错误拆包时断言失败
