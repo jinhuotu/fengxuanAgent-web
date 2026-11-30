@@ -1,7 +1,8 @@
 export const VIDEO_FILE_EXTENSIONS = ['.mp4', '.webm'] as const
 export const IMAGE_FILE_EXTENSIONS = ['.png', '.jpg', '.jpeg'] as const
+// 浏览器上传超时必须 ≥ 后端接收 + 排队 + 解析之和，改后端要同步改这里。
 export const VIDEO_RECEIVE_MINUTES = 5
-export const VIDEO_QUEUE_MINUTES = 5
+export const VIDEO_QUEUE_MINUTES = 10
 export const VIDEO_PARSE_MINUTES = 15
 
 // 做什么：让上传校验和请求超时使用同一组视频后缀

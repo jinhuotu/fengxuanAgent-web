@@ -206,7 +206,7 @@ test('posts the selected file as the multipart file field', async () => {
   assert.equal(config.timeout, 60000)
 })
 
-// 做什么：验证视频覆盖三段预算，图片有独立请求时限
+// 做什么：验证视频等待 31 分钟，图片有独立请求时限
 // 入参：上传函数、Axios 替身和大小写混合的媒体文件名
 // 返回：接收、排队和解析的总预算配置不符时断言失败
 test('uses separate request timeouts for videos and images', async () => {
@@ -221,5 +221,5 @@ test('uses separate request timeouts for videos and images', async () => {
   await uploadKnowledgeDocumentFile(14, new File(['test'], '说明.MP4'))
   await uploadKnowledgeDocumentFile(14, new File(['test'], '说明.webm'))
   await uploadKnowledgeDocumentFile(14, new File(['test'], '说明.PNG'))
-  assert.deepEqual(timeouts, [1560000, 1560000, 180000])
+  assert.deepEqual(timeouts, [1_860_000, 1_860_000, 180_000])
 })
