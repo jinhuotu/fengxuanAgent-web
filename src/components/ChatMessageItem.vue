@@ -22,8 +22,19 @@ const props = withDefaults(defineProps<{
   // 返回：空数组
   references: () => [],
 })
-const emit = defineEmits<{ retry: [requestId: string]; openReference: [reference: ChatReference] }>()
+const emit = defineEmits<{
+  retry: [requestId: string]
+  openReference: [reference: ChatReference]
+  saveArtifact: [message: ChatMessage]
+}>()
 const referencesExpanded = ref(false)
+
+// 只有已经写完的助手回答才值得存：生成中存下来的会是半截，失败的是空壳
+const canSaveArtifact = computed(() => (
+  props.message.role === 'assistant'
+  && props.message.status === 'completed'
+  && props.message.content.trim().length > 0
+))
 
 // 做什么：把助手正文渲染成 Markdown；生成中在末尾补一个闪烁光标
 // 入参：无，读取当前消息正文与状态
@@ -76,7 +87,11 @@ function toggleReferences(): void {
             </li>
           </ul>
         </div>
-        <el-button v-if="canRetry" text :disabled="retryDisabled" class="retry-button" @click="emit('retry', message.request_id)">重新生成</el-button>
+        <div class="message-actions">
+          <el-button v-if="canSaveArtifact" text class="message-action" @click="emit('saveArtifact', message)">存为成果</el-button>
+          <el-button v-if="canRetry" text :disabled="retryDisabled" class="message-action retry-button"
+            @click="emit('retry', message.request_id)">重新生成</el-button>
+        </div>
       </div>
     </template>
   </article>
@@ -155,15 +170,21 @@ function toggleReferences(): void {
 }
 
 /* 操作按钮平时隐藏，鼠标移到这条消息上才出现，长对话里少一排排干扰 */
-.retry-button {
+.message-actions {
+  display: flex;
+  gap: 4px;
   margin-top: 6px;
   margin-left: -8px;
   opacity: 0;
   transition: opacity var(--transition-fast);
 }
 
-.message:hover .retry-button,
-.retry-button:focus-visible {
+.message:hover .message-actions,
+.message-actions:focus-within {
+  opacity: 1;
+}
+
+.message-action {
   opacity: 1;
 }
 

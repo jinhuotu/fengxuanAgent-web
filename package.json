@@ -9,6 +9,7 @@
     "test:chat": "node --test tests/chat-*.test.mjs tests/knowledge-ui.test.mjs",
     "test:layout": "node --test tests/layout.test.mjs tests/main-registration.test.mjs tests/session-watch.test.mjs",
     "test:knowledge": "node --test tests/knowledge-*.test.mjs",
+    "test:plan": "node --test tests/plan-workbench.test.mjs",
     "preview:layout": "node tests/layout-preview.mjs",
     "preview": "vite preview"
   },

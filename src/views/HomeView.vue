@@ -1,14 +1,61 @@
 <script setup lang="ts">
-import { computed } from 'vue'
+import { computed, onMounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
 
+import { getPlanOverview } from '@/api/plan'
 import { useAuthStore } from '@/stores/auth'
+import type { PlanOverview } from '@/types/plan'
+import { isOverviewEmpty, relativeTimeLabel } from '@/utils/artifactView'
 
 const router = useRouter()
 const authStore = useAuthStore()
 const currentUser = computed(() => authStore.currentUser)
 const USER_STATUS_ACTIVE = 'active'
 const PERMISSION_USERS_LIST = 'users:list'
+
+// 工作台速览：一次请求取回今日计数与四组近期条目
+const overview = ref<PlanOverview | null>(null)
+const overviewLoading = ref(false)
+const overviewFailed = ref(false)
+const overviewEmpty = computed(() => (overview.value ? isOverviewEmpty(overview.value) : false))
+// 任务状态：2 进行中；首页只对进行中的任务加一个小标签
+const TASK_DOING = 2
+// 文档状态：3 已就绪；其余（排队、解析中、失败）在首页只给一个中性提示
+const DOCUMENT_READY = 3
+const DOCUMENT_STATUS_NAMES: Record<number, string> = {
+  1: '排队中', 2: '处理中', 3: '已就绪', 4: '处理失败',
+}
+
+// 做什么：读取工作台概览
+// 入参：无，凭证由请求封装提供
+// 返回：无；失败时首页不显示速览，不影响入口网格
+async function loadOverview(): Promise<void> {
+  overviewLoading.value = true
+  overviewFailed.value = false
+  try {
+    overview.value = await getPlanOverview()
+  } catch {
+    overviewFailed.value = true
+  } finally {
+    overviewLoading.value = false
+  }
+}
+
+// 做什么：把时间显示成相对时间
+// 入参：ISO 时间
+// 返回：刚刚 / 今天 14:20 / 11/26
+function timeLabel(iso: string): string {
+  return relativeTimeLabel(iso, new Date())
+}
+
+// 做什么：把文档状态翻译成短标签
+// 入参：状态编号
+// 返回：中文状态
+function documentStatus(status: number): string {
+  return DOCUMENT_STATUS_NAMES[status] ?? '处理中'
+}
+
+onMounted(loadOverview)
 
 // 快捷入口：permission 为空表示所有登录用户都可见，否则按权限码显示
 const QUICK_ENTRIES = [
@@ -71,6 +118,104 @@ const visibleEntries = computed(() => {
         <p class="section-label">{{ greetingByHour() }}</p>
         <h1 id="welcome-title">{{ currentUser.display_name || currentUser.username }}，今天想从哪里开始？</h1>
         <p class="welcome-description">从下面的入口进入对应功能，或使用左侧菜单切换页面。</p>
+      </section>
+
+      <!-- 工作台速览：先看今天要做什么、在做什么、最近沉淀了什么 -->
+      <section v-if="overviewLoading" class="board-state">正在读取今天的工作台…</section>
+      <template v-else-if="overview">
+        <section v-if="overviewEmpty" class="board-empty">
+          <p>工作台还是空的。先去建一个计划，再让它挂上资料库，之后每轮对话都能读到你的进度。</p>
+          <div class="board-empty-actions">
+            <el-button class="ink-button" @click="router.push('/plan')">去建计划</el-button>
+            <el-button @click="router.push('/knowledge')">去看看知识库</el-button>
+          </div>
+        </section>
+        <template v-else>
+          <section class="today-strip" aria-label="今日概况">
+            <button type="button" class="today-cell" @click="router.push('/plan')">
+              <span class="today-number">{{ overview.today.due_open }}</span>
+              <span class="today-label">今天待办</span>
+            </button>
+            <button type="button" class="today-cell" @click="router.push('/plan')">
+              <span class="today-number">{{ overview.today.done }}</span>
+              <span class="today-label">今天完成</span>
+            </button>
+            <button type="button" class="today-cell" @click="router.push('/plan')">
+              <span class="today-number" :class="{ 'is-muted': !overview.today.log_saved }">
+                {{ overview.today.log_saved ? '已写' : '未写' }}
+              </span>
+              <span class="today-label">今日记录</span>
+            </button>
+            <div class="today-date">{{ overview.date }}</div>
+          </section>
+
+          <div class="board-grid">
+            <section class="board-block" aria-label="今天要做">
+              <header class="board-head">
+                <h2>今天要做</h2>
+                <button type="button" class="board-link" @click="router.push('/plan')">全部</button>
+              </header>
+              <ul class="plain-list">
+                <li v-for="task in overview.tasks" :key="task.id" class="plain-row">
+                  <span class="row-main">{{ task.title }}</span>
+                  <span v-if="task.status === TASK_DOING" class="row-tag">进行中</span>
+                  <span class="row-meta">{{ task.project_title || '独立待办' }}</span>
+                </li>
+                <li v-if="!overview.tasks.length" class="board-blank">今天没有到期任务</li>
+              </ul>
+            </section>
+
+            <section class="board-block" aria-label="进行中的计划">
+              <header class="board-head">
+                <h2>进行中的计划</h2>
+                <button type="button" class="board-link" @click="router.push('/plan')">全部</button>
+              </header>
+              <ul class="plain-list">
+                <li v-for="project in overview.projects" :key="project.id" class="plain-row project-row">
+                  <span class="row-main">{{ project.title }}</span>
+                  <span class="row-meta">{{ project.task_done }}/{{ project.task_total }}</span>
+                  <div class="row-progress"><span :style="{ width: `${project.progress}%` }"></span></div>
+                </li>
+                <li v-if="!overview.projects.length" class="board-blank">没有进行中的计划</li>
+              </ul>
+            </section>
+
+            <section class="board-block" aria-label="最近成果">
+              <header class="board-head">
+                <h2>最近成果</h2>
+                <button type="button" class="board-link" @click="router.push('/plan')">全部</button>
+              </header>
+              <ul class="plain-list">
+                <li v-for="artifact in overview.artifacts" :key="artifact.id" class="plain-row">
+                  <span class="row-main">{{ artifact.title }}</span>
+                  <span class="row-meta">{{ artifact.project_title || '未挂计划' }} · {{ timeLabel(artifact.created_at) }}</span>
+                </li>
+                <li v-if="!overview.artifacts.length" class="board-blank">还没有成果，去对话里存一条</li>
+              </ul>
+            </section>
+
+            <section class="board-block" aria-label="最近资料">
+              <header class="board-head">
+                <h2>最近资料</h2>
+                <button type="button" class="board-link" @click="router.push('/knowledge')">全部</button>
+              </header>
+              <ul class="plain-list">
+                <li v-for="document in overview.documents" :key="document.id" class="plain-row">
+                  <span class="row-main">{{ document.title }}</span>
+                  <span class="row-meta">
+                    {{ document.knowledge_base_name }}
+                    <template v-if="document.status !== DOCUMENT_READY"> · {{ documentStatus(document.status) }}</template>
+                  </span>
+                </li>
+                <li v-if="!overview.documents.length" class="board-blank">知识库里还没有资料</li>
+              </ul>
+            </section>
+          </div>
+        </template>
+      </template>
+      <section v-else-if="overviewFailed" class="board-state">
+        <span>工作台速览没加载出来。</span>
+        <el-button text @click="loadOverview">重试</el-button>
       </section>
 
       <section class="entry-grid" aria-label="快捷入口">
@@ -145,6 +290,208 @@ const visibleEntries = computed(() => {
   margin: 0;
   font-size: 14px;
   color: rgba(255, 255, 255, 0.7);
+}
+
+/* ---------- 工作台速览 ---------- */
+.board-state {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  margin: 20px 0 0;
+  padding: 28px;
+  border: 1px dashed var(--color-line);
+  border-radius: var(--radius-card);
+  font-size: 13px;
+  color: var(--color-text-muted);
+}
+
+.board-empty {
+  margin: 20px 0 0;
+  padding: 26px 28px;
+  border: 1px solid var(--color-line);
+  border-radius: var(--radius-card);
+  background: var(--color-surface);
+}
+
+.board-empty p {
+  margin: 0 0 14px;
+  font-size: 14px;
+  line-height: 1.7;
+  color: var(--color-text-muted);
+}
+
+.board-empty-actions {
+  display: flex;
+  gap: 10px;
+}
+
+/* 三个数字加日期：一眼回答"今天还剩多少、写了没" */
+.today-strip {
+  display: flex;
+  align-items: stretch;
+  margin: 20px 0 0;
+  border: 1px solid var(--color-line);
+  border-radius: var(--radius-card);
+  background: var(--color-surface);
+  box-shadow: var(--shadow-card);
+  overflow: hidden;
+}
+
+.today-cell {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 4px;
+  padding: 18px 22px;
+  border: 0;
+  border-right: 1px solid var(--color-line);
+  background: transparent;
+  color: var(--color-text);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+  transition: background var(--transition-fast);
+}
+
+.today-cell:hover {
+  background: var(--color-hover);
+}
+
+.today-number {
+  font-size: 26px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.1;
+}
+
+.today-number.is-muted {
+  color: var(--color-text-faint);
+  font-size: 20px;
+  padding-top: 4px;
+}
+
+.today-label {
+  font-size: 12px;
+  color: var(--color-text-muted);
+}
+
+.today-date {
+  display: flex;
+  align-items: center;
+  padding: 0 22px;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  color: var(--color-text-faint);
+}
+
+.board-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 380px), 1fr));
+  gap: 14px;
+  margin: 14px 0 0;
+}
+
+.board-block {
+  padding: 16px 18px 10px;
+  border: 1px solid var(--color-line);
+  border-radius: var(--radius-card);
+  background: var(--color-surface);
+}
+
+.board-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 8px;
+}
+
+.board-head h2 {
+  margin: 0;
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.board-link {
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--color-text-faint);
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+  transition: color var(--transition-fast);
+}
+
+.board-link:hover {
+  color: var(--color-accent);
+}
+
+.plain-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.plain-row {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  padding: 8px 0;
+  border-top: 1px solid var(--color-line);
+  font-size: 13px;
+}
+
+.plain-row:first-child {
+  border-top: 0;
+}
+
+.row-main {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.row-tag {
+  flex: none;
+  padding: 0 6px;
+  border-radius: 5px;
+  background: var(--color-accent-soft);
+  color: var(--color-accent);
+  font-size: 10px;
+}
+
+.row-meta {
+  flex: none;
+  font-size: 11px;
+  color: var(--color-text-faint);
+}
+
+.project-row {
+  flex-wrap: wrap;
+}
+
+.row-progress {
+  width: 100%;
+  height: 4px;
+  border-radius: 2px;
+  background: var(--color-canvas);
+  overflow: hidden;
+}
+
+.row-progress span {
+  display: block;
+  height: 100%;
+  background: var(--color-accent);
+}
+
+.board-blank {
+  padding: 12px 0;
+  font-size: 12px;
+  color: var(--color-text-faint);
+  border-top: 1px solid var(--color-line);
 }
 
 /* ---------- 快捷入口卡：白底，左侧图标色块区分功能 ---------- */

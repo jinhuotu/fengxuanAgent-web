@@ -12,6 +12,8 @@ import {
   ElAlert,
   ElButton,
   ElCard,
+  ElCheckbox,
+  ElCheckboxGroup,
   ElDescriptions,
   ElDescriptionsItem,
   ElDialog,
@@ -34,6 +36,8 @@ import {
 import 'element-plus/es/components/alert/style/css'
 import 'element-plus/es/components/button/style/css'
 import 'element-plus/es/components/card/style/css'
+import 'element-plus/es/components/checkbox/style/css'
+import 'element-plus/es/components/checkbox-group/style/css'
 import 'element-plus/es/components/descriptions/style/css'
 import 'element-plus/es/components/dialog/style/css'
 import 'element-plus/es/components/drawer/style/css'
@@ -63,8 +67,8 @@ const app = createApp(App)
 
 // 只在模板里出现的组件需要全局注册；直接 import 的（如 ElMessage）不需要
 const components = [
-  ElAlert, ElButton, ElCard, ElDescriptions, ElDescriptionsItem, ElDialog, ElDrawer, ElEmpty,
-  ElForm, ElFormItem, ElInput, ElOption, ElPagination, ElSelect, ElSkeleton, ElTable, ElTableColumn, ElTag,
+  ElAlert, ElButton, ElCard, ElCheckbox, ElCheckboxGroup, ElDescriptions, ElDescriptionsItem, ElDialog, ElDrawer,
+  ElEmpty, ElForm, ElFormItem, ElInput, ElOption, ElPagination, ElSelect, ElSkeleton, ElTable, ElTableColumn, ElTag,
   ElTooltip,
 ]
 for (const component of components) app.use(component)

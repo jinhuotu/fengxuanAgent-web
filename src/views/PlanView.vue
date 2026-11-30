@@ -4,6 +4,7 @@
  * 每日进度排第一位，因为它每天都用；总计划看方向，工作进度看推进，学习计划看复习。
  */
 import { ref } from 'vue'
+import ArtifactPanel from '@/components/plan/ArtifactPanel.vue'
 import DailyPanel from '@/components/plan/DailyPanel.vue'
 import GoalPanel from '@/components/plan/GoalPanel.vue'
 import StudyPanel from '@/components/plan/StudyPanel.vue'
@@ -13,6 +14,7 @@ const VIEWS = [
   { key: 'daily', label: '每日进度' },
   { key: 'goals', label: '总计划' },
   { key: 'work', label: '工作进度' },
+  { key: 'artifacts', label: '成果沉淀' },
   { key: 'study', label: '学习计划' },
 ] as const
 type ViewKey = (typeof VIEWS)[number]['key']
@@ -26,7 +28,7 @@ const activeView = ref<ViewKey>('daily')
       <div class="plan-title">
         <p class="section-label">PLAN &amp; PROGRESS</p>
         <h1>工作进度</h1>
-        <p class="plan-intro">目标定方向，计划拆动作，每天记一笔。四个视图看的是同一份数据。</p>
+        <p class="plan-intro">目标定方向，计划拆动作，成果留下来，每天记一笔。五个视图看的是同一份数据。</p>
       </div>
       <div class="view-switch" role="tablist" aria-label="切换视图">
         <button v-for="view in VIEWS" :key="view.key" type="button" role="tab"
@@ -38,6 +40,7 @@ const activeView = ref<ViewKey>('daily')
     <DailyPanel v-if="activeView === 'daily'" />
     <GoalPanel v-else-if="activeView === 'goals'" />
     <WorkPanel v-else-if="activeView === 'work'" />
+    <ArtifactPanel v-else-if="activeView === 'artifacts'" />
     <StudyPanel v-else />
   </div>
 </template>

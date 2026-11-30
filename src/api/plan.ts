@@ -2,9 +2,10 @@
 import http from '@/api/http'
 import type { ApiResponse } from '@/types/api'
 import type {
+  ArtifactCreatePayload, ArtifactFromMessagePayload, ArtifactItem, ArtifactPage, ArtifactUpdatePayload,
   DailyLog, DailyLogPayload, DailyToday, DeletedResult, GoalCreatePayload, KeyResult, KeyResultCreatePayload,
-  PlanGoal, PlanProject, PlanTask, ProjectCreatePayload, StudyItemRow, StudyOverview, TaskCreatePayload,
-  TaskUpdatePayload,
+  PlanGoal, PlanOverview, PlanProject, PlanTask, ProjectBases, ProjectCreatePayload, StudyItemRow, StudyOverview,
+  TaskCreatePayload, TaskUpdatePayload,
 } from '@/types/plan'
 
 const PLAN_PATH = '/plan'
@@ -13,6 +14,10 @@ const PROJECTS_PATH = '/projects'
 const TASKS_PATH = '/tasks'
 const STUDY_PATH = '/study'
 const DAILY_PATH = '/daily'
+const BASES_PATH = '/bases'
+const ARTIFACTS_PATH = '/artifacts'
+const OVERVIEW_PATH = '/overview'
+const FROM_MESSAGE_PATH = '/from-message'
 const REQUEST = { suppressErrorMessage: true, redirectOnUnauthorized: true }
 
 // 做什么：读取本人全部目标及关键结果进度
@@ -191,5 +196,90 @@ export async function listRecentDailyLogs(limit = 8): Promise<DailyLog[]> {
 // 返回：保存后的记录；失败抛给页面提示
 export async function saveDailyLog(date: string, payload: DailyLogPayload): Promise<DailyLog> {
   const response = await http.put<ApiResponse<DailyLog>>(`${PLAN_PATH}${DAILY_PATH}/${date}`, payload, REQUEST)
+  return response.data.data
+}
+
+// 做什么：读取计划已关联的资料库编号
+// 入参：计划编号
+// 返回：按展示顺序排好的知识库编号；计划不可见时抛给页面
+export async function getProjectBases(projectId: number): Promise<number[]> {
+  const response = await http.get<ApiResponse<ProjectBases>>(
+    `${PLAN_PATH}${PROJECTS_PATH}/${projectId}${BASES_PATH}`, REQUEST,
+  )
+  return response.data.data.knowledge_base_ids
+}
+
+// 做什么：整体替换计划的关联资料库
+// 入参：计划编号与按展示顺序排列的知识库编号
+// 返回：后端确认的新编号；失败抛给页面提示
+export async function setProjectBases(projectId: number, knowledgeBaseIds: number[]): Promise<number[]> {
+  const response = await http.put<ApiResponse<ProjectBases>>(
+    `${PLAN_PATH}${PROJECTS_PATH}/${projectId}${BASES_PATH}`,
+    { knowledge_base_ids: knowledgeBaseIds }, REQUEST,
+  )
+  return response.data.data.knowledge_base_ids
+}
+
+// 做什么：读取工作台首页的今日计数与近期列表
+// 入参：无，凭证由请求封装提供
+// 返回：今日计数、任务、进行中计划、近期文档与成果
+export async function getPlanOverview(): Promise<PlanOverview> {
+  const response = await http.get<ApiResponse<PlanOverview>>(`${PLAN_PATH}${OVERVIEW_PATH}`, REQUEST)
+  return response.data.data
+}
+
+// 做什么：手工新建一条成果
+// 入参：标题、正文、可空计划与格式
+// 返回：成果详情；标题或正文超限、计划不可见时抛给页面
+export async function createArtifact(payload: ArtifactCreatePayload): Promise<ArtifactItem> {
+  const response = await http.post<ApiResponse<ArtifactItem>>(`${PLAN_PATH}${ARTIFACTS_PATH}`, payload, REQUEST)
+  return response.data.data
+}
+
+// 做什么：把一条已完成的助手回答存成成果
+// 入参：会话编号、消息编号与可空标题
+// 返回：成果详情；回答不可用时抛给页面提示
+export async function createArtifactFromMessage(payload: ArtifactFromMessagePayload): Promise<ArtifactItem> {
+  const response = await http.post<ApiResponse<ArtifactItem>>(
+    `${PLAN_PATH}${ARTIFACTS_PATH}${FROM_MESSAGE_PATH}`, payload, REQUEST,
+  )
+  return response.data.data
+}
+
+// 做什么：分页读取本人的成果摘要
+// 入参：可空计划筛选、页码与每页条数
+// 返回：摘要分页；失败抛给页面提示
+export async function listArtifacts(projectId?: number, page = 1, pageSize = 20): Promise<ArtifactPage> {
+  const params: Record<string, number> = { page, page_size: pageSize }
+  if (projectId) params.project_id = projectId
+  const response = await http.get<ApiResponse<ArtifactPage>>(`${PLAN_PATH}${ARTIFACTS_PATH}`, {
+    ...REQUEST, params,
+  })
+  return response.data.data
+}
+
+// 做什么：读取成果正文
+// 入参：成果编号
+// 返回：成果详情；不存在或不属于本人时抛给页面
+export async function getArtifact(id: number): Promise<ArtifactItem> {
+  const response = await http.get<ApiResponse<ArtifactItem>>(`${PLAN_PATH}${ARTIFACTS_PATH}/${id}`, REQUEST)
+  return response.data.data
+}
+
+// 做什么：修改成果的提交字段
+// 入参：成果编号与要改的字段（计划传 null 表示清空关联）
+// 返回：修改后的成果；失败抛给页面提示
+export async function updateArtifact(id: number, payload: ArtifactUpdatePayload): Promise<ArtifactItem> {
+  const response = await http.patch<ApiResponse<ArtifactItem>>(
+    `${PLAN_PATH}${ARTIFACTS_PATH}/${id}`, payload, REQUEST,
+  )
+  return response.data.data
+}
+
+// 做什么：删除成果
+// 入参：成果编号
+// 返回：删除标记；失败抛给页面提示
+export async function deleteArtifact(id: number): Promise<DeletedResult> {
+  const response = await http.delete<ApiResponse<DeletedResult>>(`${PLAN_PATH}${ARTIFACTS_PATH}/${id}`, REQUEST)
   return response.data.data
 }

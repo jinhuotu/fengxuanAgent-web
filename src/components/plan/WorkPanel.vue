@@ -3,6 +3,7 @@
 import { ElMessage, ElMessageBox, type FormInstance, type FormRules } from 'element-plus'
 import { computed, onMounted, reactive, ref } from 'vue'
 import { createProject, createTask, deleteProject, deleteTask, listGoals, listProjects, listTasks, updateTask } from '@/api/plan'
+import ProjectBasesDialog from '@/components/plan/ProjectBasesDialog.vue'
 import type { PlanGoal, PlanProject, PlanTask, ProjectCreatePayload, TaskCreatePayload } from '@/types/plan'
 import {
   dueLabel, formatMonthDay, PLAN_KIND, PRIORITY_NAMES, PROJECT_STATUS_NAMES, TASK_STATUS, TASK_STATUS_NAMES,
@@ -42,6 +43,18 @@ const boardColumns = computed(() => columns.map((column) => ({
   ...column,
   items: tasks.value.filter((task) => task.status === column.status),
 })))
+
+// 关联资料弹窗：只对单个计划打开，保存后刷新列表里的数量
+const basesDialogVisible = ref(false)
+const basesTarget = ref<PlanProject | null>(null)
+
+// 做什么：打开计划挂资料库的弹窗
+// 入参：计划
+// 返回：无
+function openBasesDialog(project: PlanProject): void {
+  basesTarget.value = project
+  basesDialogVisible.value = true
+}
 
 // 做什么：读取工作计划、任务和可选的目标
 // 入参：无，凭证由请求封装提供
@@ -228,6 +241,10 @@ onMounted(load)
           </p>
           <div class="project-actions">
             <button type="button" class="plan-text-button" @click="openTaskDialog(project.id)">＋ 任务</button>
+            <button type="button" class="plan-text-button" :class="{ 'is-linked': (project.knowledge_base_count ?? 0) > 0 }"
+              @click="openBasesDialog(project)">
+              关联资料 {{ project.knowledge_base_count ?? 0 }}
+            </button>
             <button type="button" class="plan-text-button" @click="removeProject(project)">删除</button>
           </div>
         </article>
@@ -320,6 +337,9 @@ onMounted(load)
         <el-button class="ink-button" @click="submitTask">创建</el-button>
       </template>
     </el-dialog>
+
+    <ProjectBasesDialog v-if="basesTarget" v-model:visible="basesDialogVisible" :project-id="basesTarget.id"
+      :project-title="basesTarget.title" @saved="load" />
   </div>
 </template>
 
@@ -418,8 +438,14 @@ onMounted(load)
 
 .project-actions {
   display: flex;
+  flex-wrap: wrap;
   gap: 14px;
   margin-top: 10px;
+}
+
+/* 已挂资料的计划把入口点亮，一眼能看出"这个项目有资料可查" */
+.plan-text-button.is-linked {
+  color: var(--color-accent);
 }
 
 .empty-hint {

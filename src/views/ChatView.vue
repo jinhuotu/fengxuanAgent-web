@@ -4,6 +4,7 @@ import { onBeforeRouteLeave, useRoute, useRouter } from 'vue-router'
 import { isAxiosError } from 'axios'
 import { ElMessage, ElMessageBox, type FormInstance, type FormRules } from 'element-plus'
 import { listKnowledgeBases } from '@/api/knowledge'
+import { createArtifactFromMessage, listProjects } from '@/api/plan'
 import ChatKnowledgeSelect from '@/components/ChatKnowledgeSelect.vue'
 import ChatSessionList from '@/components/ChatSessionList.vue'
 import ChatEmptyState from '@/components/ChatEmptyState.vue'
@@ -17,9 +18,12 @@ import { useAuthStore } from '@/stores/auth'
 import type { ApiResponse } from '@/types/api'
 import type { ChatMessage, ChatReference } from '@/types/chat'
 import type { KnowledgeBase } from '@/types/knowledge'
+import type { PlanProject } from '@/types/plan'
+import { suggestArtifactTitle, ARTIFACT_TITLE_LENGTH } from '@/utils/artifactView'
 import { resolveMessageReferences } from '@/utils/chatReferences'
 import { isNearBottom } from '@/utils/chatScroll'
 import { loadKnowledgeBasePages } from '@/utils/knowledgePages'
+import { PLAN_KIND } from '@/utils/planStatus'
 import { referenceScoreLabel } from '@/utils/knowledgeView'
 const route = useRoute()
 const router = useRouter()
@@ -392,11 +396,58 @@ async function changeKnowledgeBase(knowledgeBaseId: number | null): Promise<void
   }
 }
 
+// 存为成果：只存正文快照，不建会话依赖；标题默认取回答首行
+const artifactDialogVisible = ref(false)
+const artifactSaving = ref(false)
+const artifactSource = ref<ChatMessage | null>(null)
+const artifactProjects = ref<PlanProject[]>([])
+const artifactForm = reactive({ title: '', project_id: null as number | null })
+
+// 做什么：打开"存为成果"弹窗并预填标题
+// 入参：要保存的助手消息
+// 返回：无；计划列表按需取一次
+async function openArtifactDialog(message: ChatMessage): Promise<void> {
+  artifactSource.value = message
+  artifactForm.title = suggestArtifactTitle(message.content)
+  artifactForm.project_id = null
+  artifactDialogVisible.value = true
+  if (artifactProjects.value.length) return
+  try {
+    artifactProjects.value = await listProjects(PLAN_KIND.WORK)
+  } catch {
+    // 计划列表取不到只影响"挂到哪个计划"，不影响保存本身
+    artifactProjects.value = []
+  }
+}
+
+// 做什么：提交"存为成果"
+// 入参：无，读取弹窗状态
+// 返回：无；成功后关闭弹窗并提示
+async function submitArtifact(): Promise<void> {
+  const message = artifactSource.value
+  const sessionId = state.selectedId
+  if (!message || !sessionId || artifactSaving.value) return
+  artifactSaving.value = true
+  try {
+    await createArtifactFromMessage({
+      session_id: sessionId,
+      message_id: message.id,
+      title: artifactForm.title.trim() || null,
+      project_id: artifactForm.project_id,
+    })
+    ElMessage.success('已存入成果沉淀')
+    artifactDialogVisible.value = false
+  } catch {
+    ElMessage.error('保存失败，请确认这条回答已完成')
+  } finally {
+    artifactSaving.value = false
+  }
+}
+
 // 做什么：页面首次加载时恢复会话，并监听浏览器离开通知
 // 入参：无
 // 返回：无
-function mountChat(): void {
-  // 从其他业务页进入时，内存身份可能仍属于其他标签页切换前的账号。
+function mountChat(): void {  // 从其他业务页进入时，内存身份可能仍属于其他标签页切换前的账号。
   if (authStore.accountKey !== state.accountToken) {
     handleAccountChanged(true)
     return
@@ -501,7 +552,8 @@ onBeforeUnmount(unmountChat)
           <ChatMessageItem v-for="message in state.current.messages" :key="messageKey(message)" :message="message"
             :references="messageReferences.get(messageKey(message)) ?? EMPTY_REFERENCES"
             :can-retry="message.role === 'assistant' && message.request_id === retryCandidate"
-            :retry-disabled="conversationBusy || state.current.loadingHistory" @retry="chat.retryRequest" @open-reference="openReference" />
+            :retry-disabled="conversationBusy || state.current.loadingHistory" @retry="chat.retryRequest"
+            @open-reference="openReference" @save-artifact="openArtifactDialog" />
         </div>
       </div>
       <!-- 上翻查看旧内容时停止自动滚动，这里给一个回到最新位置的入口 -->
@@ -513,6 +565,24 @@ onBeforeUnmount(unmountChat)
         </button>
       </transition>
       <ChatReferenceDrawer v-bind="referencePreview" v-model:visible="referencePreview.visible" />
+      <!-- 存为成果：标题可改，计划可挂也可以不挂；保存的是这一刻的正文快照 -->
+      <el-dialog v-model="artifactDialogVisible" title="存为成果" width="480px">
+        <el-form label-position="top" @submit.prevent>
+          <el-form-item label="标题">
+            <el-input v-model="artifactForm.title" :maxlength="ARTIFACT_TITLE_LENGTH" show-word-limit
+              placeholder="默认取回答的第一行" />
+          </el-form-item>
+          <el-form-item label="归属计划">
+            <el-select v-model="artifactForm.project_id" clearable placeholder="不挂计划也可以" style="width: 100%">
+              <el-option v-for="project in artifactProjects" :key="project.id" :label="project.title" :value="project.id" />
+            </el-select>
+          </el-form-item>
+        </el-form>
+        <template #footer>
+          <el-button @click="artifactDialogVisible = false">取消</el-button>
+          <el-button class="ink-button" :loading="artifactSaving" @click="submitArtifact">保存</el-button>
+        </template>
+      </el-dialog>
       <!-- 输入区：一整张圆角卡片，知识库选择和发送按钮在底部工具条两端 -->
       <div class="composer-wrap">
         <el-form ref="form" :model="state.current" :rules="inputRules" class="composer" @submit.prevent="submitQuestion">
