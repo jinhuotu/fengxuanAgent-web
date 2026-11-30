@@ -3,12 +3,11 @@ import http from '@/api/http'
 import type { AxiosProgressEvent } from 'axios'
 import type { ApiResponse } from '@/types/api'
 import type { ChatSession } from '@/types/chat'
-import {
-  isImageFilename, isVideoFilename, VIDEO_PARSE_MINUTES, VIDEO_QUEUE_MINUTES, VIDEO_RECEIVE_MINUTES,
-} from '@/utils/knowledgeFileType'
+import { isVideoFilename, VIDEO_RECEIVE_MINUTES } from '@/utils/knowledgeFileType'
 import type {
-  KnowledgeBase, KnowledgeBaseCreate, KnowledgeBaseDeleteResult, KnowledgeChunkDetail, KnowledgeChunkPage,
-  KnowledgeDocument, KnowledgeDocumentCreate, KnowledgeDocumentDeleteResult, KnowledgeFileType, KnowledgePage,
+  KnowledgeBase, KnowledgeBaseCreate, KnowledgeBaseDeleteResult, KnowledgeBaseUpdate, KnowledgeChunkDetail,
+  KnowledgeChunkPage, KnowledgeDocument, KnowledgeDocumentCreate, KnowledgeDocumentDeleteResult,
+  KnowledgeDocumentTaskStatus, KnowledgeFileType, KnowledgeFileUploadAccepted, KnowledgePage,
 } from '@/types/knowledge'
 
 const KNOWLEDGE_BASES_PATH = '/knowledge-bases'
@@ -18,20 +17,21 @@ const DOCUMENTS_PATH = '/documents'
 const FILE_PATH = '/file'
 const FILE_TYPES_PATH = '/file-types'
 const CHUNKS_PATH = '/chunks'
+const STATUS_PATH = '/status'
+const RETRY_PATH = '/retry'
 const MANAGEMENT_REQUEST = { suppressErrorMessage: true, redirectOnUnauthorized: true }
-const FILE_UPLOAD_TIMEOUT_MS = 60000
+// 新手注意：文件上传现在只等"接收完成"，解析在后台队列里跑，所以超时按接收预算算，不再把排队和解析时间加进来。
+const DOCUMENT_UPLOAD_TIMEOUT_MS = 120000
+const RECEIVE_MARGIN_MS = 60000
 const MILLISECONDS_PER_MINUTE = 60000
-const IMAGE_UPLOAD_TIMEOUT_MS = 180000
-const VIDEO_UPLOAD_TIMEOUT_MS =
-  (VIDEO_RECEIVE_MINUTES + VIDEO_QUEUE_MINUTES + VIDEO_PARSE_MINUTES) * MILLISECONDS_PER_MINUTE + FILE_UPLOAD_TIMEOUT_MS
+const VIDEO_UPLOAD_TIMEOUT_MS = VIDEO_RECEIVE_MINUTES * MILLISECONDS_PER_MINUTE + RECEIVE_MARGIN_MS
 
-// 做什么：为不同类型的上传保留服务端等待和返回结果的时间
+// 做什么：为不同类型的上传保留接收文件的等待时间
 // 入参：浏览器所选文件名
 // 返回：Axios 的端到端等待毫秒数
 function fileUploadTimeout(filename: string): number {
-  if (isVideoFilename(filename)) return VIDEO_UPLOAD_TIMEOUT_MS
-  if (isImageFilename(filename)) return IMAGE_UPLOAD_TIMEOUT_MS
-  return FILE_UPLOAD_TIMEOUT_MS
+  // 视频体积上限 200 MB，接收预算和后端一样按 5 分钟加一分钟余量；其他文件 10 MB 只要 2 分钟
+  return isVideoFilename(filename) ? VIDEO_UPLOAD_TIMEOUT_MS : DOCUMENT_UPLOAD_TIMEOUT_MS
 }
 
 // 做什么：分页读取本人可用的知识库
@@ -87,17 +87,17 @@ export async function uploadKnowledgeDocument(id: number, payload: KnowledgeDocu
   return response.data.data
 }
 
-// 做什么：将单个文件发给后端解析
+// 做什么：将单个文件发给后端，只完成接收与入队
 // 入参：知识库编号、浏览器所选文件和可选的发送进度回调
-// 返回：已入库的文档；请求错误交给上传入口展示
+// 返回：202 的待处理文档（含 document_id）；解析结果要靠轮询列表或状态接口获取
 export async function uploadKnowledgeDocumentFile(
   id: number, file: File, onUploadProgress?: (event: AxiosProgressEvent) => void,
-): Promise<KnowledgeDocument> {
+): Promise<KnowledgeFileUploadAccepted> {
   const body = new FormData()
   // 新手注意：FormData 像带标签的信封，浏览器根据字段自动设置 multipart 边界。
   body.append('file', file)
   const timeout = fileUploadTimeout(file.name)
-  const response = await http.post<ApiResponse<KnowledgeDocument>>(
+  const response = await http.post<ApiResponse<KnowledgeFileUploadAccepted>>(
     `${KNOWLEDGE_BASES_PATH}/${id}${DOCUMENTS_PATH}${FILE_PATH}`, body,
     { ...MANAGEMENT_REQUEST, timeout, onUploadProgress },
   )
@@ -120,6 +120,52 @@ export async function deleteKnowledgeBase(id: number): Promise<KnowledgeBaseDele
 export async function deleteKnowledgeDocument(id: number, documentId: number): Promise<KnowledgeDocumentDeleteResult> {
   const response = await http.delete<ApiResponse<KnowledgeDocumentDeleteResult>>(
     `${KNOWLEDGE_BASES_PATH}/${id}${DOCUMENTS_PATH}/${documentId}`, MANAGEMENT_REQUEST,
+  )
+  return response.data.data
+}
+
+// 做什么：修改本人知识库的名称或说明
+// 入参：知识库编号与要改的字段（说明传空串等于清空）
+// 返回：修改后的完整库条目；空白名 422、库不可见 404/4001
+export async function updateKnowledgeBase(id: number, payload: KnowledgeBaseUpdate): Promise<KnowledgeBase> {
+  const response = await http.patch<ApiResponse<KnowledgeBase>>(
+    `${KNOWLEDGE_BASES_PATH}/${id}`, payload, MANAGEMENT_REQUEST,
+  )
+  return response.data.data
+}
+
+// 做什么：查询单篇文档当前的处理状态
+// 入参：知识库编号和文档编号
+// 返回：状态、失败原因与更新时间；响应禁用了缓存，可放心轮询
+export async function getKnowledgeDocumentStatus(
+  id: number, documentId: number,
+): Promise<KnowledgeDocumentTaskStatus> {
+  const response = await http.get<ApiResponse<KnowledgeDocumentTaskStatus>>(
+    `${KNOWLEDGE_BASES_PATH}/${id}${DOCUMENTS_PATH}/${documentId}${STATUS_PATH}`, MANAGEMENT_REQUEST,
+  )
+  return response.data.data
+}
+
+// 做什么：修改文档标题
+// 入参：知识库编号、文档编号和新标题
+// 返回：文档公开条目；处理中 409/4013，需要重切时返回状态 1
+export async function renameKnowledgeDocument(
+  id: number, documentId: number, title: string,
+): Promise<KnowledgeDocument> {
+  const response = await http.patch<ApiResponse<KnowledgeDocument>>(
+    `${KNOWLEDGE_BASES_PATH}/${id}${DOCUMENTS_PATH}/${documentId}`, { title }, MANAGEMENT_REQUEST,
+  )
+  return response.data.data
+}
+
+// 做什么：把处理失败的文档重新排队
+// 入参：知识库编号和文档编号
+// 返回：202 新入队或 200 已在队列中的任务状态；原件已清理时为 409/4014
+export async function retryKnowledgeDocument(
+  id: number, documentId: number,
+): Promise<KnowledgeDocumentTaskStatus> {
+  const response = await http.post<ApiResponse<KnowledgeDocumentTaskStatus>>(
+    `${KNOWLEDGE_BASES_PATH}/${id}${DOCUMENTS_PATH}/${documentId}${RETRY_PATH}`, null, MANAGEMENT_REQUEST,
   )
   return response.data.data
 }

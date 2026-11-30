@@ -73,7 +73,7 @@ test('uploads the selected file and refreshes only after success', async (testCa
   await uploading
   assert.equal(fileUploading.value, false)
   assert.deepEqual(refreshes, [14])
-  assert.deepEqual(notices, [['success', '文件已上传并完成解析']])
+  assert.deepEqual(notices, [['success', '文件已提交，正在后台解析']])
 })
 
 // 做什么：验证类型和大小两项限制都在发请求前拦截
@@ -140,10 +140,10 @@ test('guides operators to prepare an unavailable media engine', async (testCase)
   assert.deepEqual(controls.refreshes, [])
 })
 
-// 做什么：视频发送进度与服务端处理阶段分别显示
+// 做什么：发送进度对所有文件都显示，发完进入后台解析阶段
 // 入参：视频文件、两次进度事件及可控的服务器响应
 // 返回：上传百分比、预计剩余或阶段切换不准确时失败
-test('tracks video upload progress until the server finishes parsing', async (testCase) => {
+test('tracks upload progress until the file is accepted', async (testCase) => {
   const pending = Promise.withResolvers()
   let reportProgress
   const controls = uploader(testCase, (_id, _file, onUploadProgress) => {
@@ -151,15 +151,17 @@ test('tracks video upload progress until the server finishes parsing', async (te
     return pending.promise
   })
   const uploading = controls.uploadFile({ name: '长视频.mp4', size: 1000 })
+  assert.equal(controls.uploadingName.value, '长视频.mp4')
   reportProgress({ loaded: 420, total: 1000, estimated: 14.2 })
-  assert.deepEqual(controls.videoProgress.value, { percent: 42, estimatedSeconds: 15, transferred: false })
+  assert.deepEqual(controls.uploadProgress.value, { percent: 42, estimatedSeconds: 15, transferred: false })
   reportProgress({ loaded: 1000, total: 1000, estimated: 0 })
-  assert.deepEqual(controls.videoProgress.value, { percent: 100, estimatedSeconds: null, transferred: true })
+  assert.deepEqual(controls.uploadProgress.value, { percent: 100, estimatedSeconds: null, transferred: true })
   assert.equal(controls.fileUploading.value, true)
   pending.resolve()
   assert.equal(await uploading, true)
   reportProgress({ loaded: 1000, total: 1000 })
-  assert.equal(controls.videoProgress.value, null)
+  assert.equal(controls.uploadProgress.value, null)
+  assert.equal(controls.uploadingName.value, '')
 })
 
 // 做什么：接收、排队和解析超时各提供对应的恢复提示
@@ -203,13 +205,13 @@ test('posts the selected file as the multipart file field', async () => {
   assert.equal(form.get('file').name, file.name)
   assert.equal(await form.get('file').text(), 'test')
   assert.ok(config.timeout > 30000)
-  assert.equal(config.timeout, 60000)
+  assert.equal(config.timeout, 120000)
 })
 
-// 做什么：验证视频等待 31 分钟，图片有独立请求时限
+// 做什么：验证视频只等接收，图片和其他文件使用同一档接收时限
 // 入参：上传函数、Axios 替身和大小写混合的媒体文件名
-// 返回：接收、排队和解析的总预算配置不符时断言失败
-test('uses separate request timeouts for videos and images', async () => {
+// 返回：仍按"接收 + 排队 + 解析"计算总预算时断言失败
+test('uses receive-only request timeouts for videos and images', async () => {
   const timeouts = []
   const http = { __esModule: true, default: { post: async (_path, _form, config) => {
     timeouts.push(config.timeout)
@@ -221,5 +223,7 @@ test('uses separate request timeouts for videos and images', async () => {
   await uploadKnowledgeDocumentFile(14, new File(['test'], '说明.MP4'))
   await uploadKnowledgeDocumentFile(14, new File(['test'], '说明.webm'))
   await uploadKnowledgeDocumentFile(14, new File(['test'], '说明.PNG'))
-  assert.deepEqual(timeouts, [1_860_000, 1_860_000, 180_000])
+  await uploadKnowledgeDocumentFile(14, new File(['test'], '说明.pdf'))
+  // 视频 5 分钟接收 + 1 分钟余量；其他文件 2 分钟
+  assert.deepEqual(timeouts, [360_000, 360_000, 120_000, 120_000])
 })

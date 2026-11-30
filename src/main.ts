@@ -28,6 +28,7 @@ import {
   ElTable,
   ElTableColumn,
   ElTag,
+  ElTooltip,
 } from 'element-plus'
 // 样式按组件引入：只打包用到的 CSS，不再整份引入 theme-chalk
 import 'element-plus/es/components/alert/style/css'
@@ -45,6 +46,7 @@ import 'element-plus/es/components/pagination/style/css'
 import 'element-plus/es/components/skeleton/style/css'
 import 'element-plus/es/components/table/style/css'
 import 'element-plus/es/components/tag/style/css'
+import 'element-plus/es/components/tooltip/style/css'
 // 指令与服务：v-loading 的遮罩、ElMessage 与 ElMessageBox 的弹层
 import 'element-plus/es/components/loading/style/css'
 import 'element-plus/es/components/message/style/css'
@@ -63,6 +65,7 @@ const app = createApp(App)
 const components = [
   ElAlert, ElButton, ElCard, ElDescriptions, ElDescriptionsItem, ElDialog, ElDrawer, ElEmpty,
   ElForm, ElFormItem, ElInput, ElOption, ElPagination, ElSelect, ElSkeleton, ElTable, ElTableColumn, ElTag,
+  ElTooltip,
 ]
 for (const component of components) app.use(component)
 // v-loading 指令由 ElLoading 插件注册，用户管理表格的遮罩依赖它

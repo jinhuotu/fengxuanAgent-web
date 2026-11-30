@@ -15,26 +15,27 @@ const VIDEO_SIZE_MESSAGE = '视频文件不能超过 200 MB，请拆分后上传
 export const KNOWLEDGE_FILE_ACCEPT = FILE_EXTENSIONS.join(',')
 const FULL_UPLOAD_PERCENT = 100
 
-interface VideoUploadProgress {
+interface UploadProgress {
   percent: number | null
   estimatedSeconds: number | null
   transferred: boolean
 }
 
-const INITIAL_VIDEO_PROGRESS: VideoUploadProgress = { percent: null, estimatedSeconds: null, transferred: false }
+const INITIAL_UPLOAD_PROGRESS: UploadProgress = { percent: null, estimatedSeconds: null, transferred: false }
 
 interface FileUploadContext {
   uploading: Ref<boolean>
-  videoProgress: Ref<VideoUploadProgress | null>
+  uploadProgress: Ref<UploadProgress | null>
+  fileName: Ref<string>
   isCurrent: (baseId: number) => boolean
   refresh: () => Promise<void>
 }
 
 // 做什么：将浏览器的发送进度转换成百分比和网络传输预计耗时
 // 入参：Axios 发送进度事件，可能缺少总长度或估算
-// 返回：进度状态，发完即进入等服务端结果的阶段
-function readVideoUploadProgress(event: AxiosProgressEvent): VideoUploadProgress {
-  if (!event.total) return INITIAL_VIDEO_PROGRESS
+// 返回：进度状态，发完即进入后台排队的阶段
+function readUploadProgress(event: AxiosProgressEvent): UploadProgress {
+  if (!event.total) return INITIAL_UPLOAD_PROGRESS
   const transferred = event.loaded >= event.total
   const ratio = event.loaded / event.total
   const percent = transferred ? FULL_UPLOAD_PERCENT : Math.floor(ratio * FULL_UPLOAD_PERCENT)
@@ -58,29 +59,30 @@ function fileValidationError(file: File): string {
 
 // 做什么：提交校验通过的文件，只让仍在该库的页面呈现结果
 // 入参：库编号、所选文件和上传状态
-// 返回：无；成功后刷新，失败显示对应的处理引导
+// 返回：无；成功后刷新列表，失败显示对应的处理引导
 async function submitKnowledgeFile(baseId: number, file: File, context: FileUploadContext): Promise<void> {
   context.uploading.value = true
-  const isVideo = isVideoFilename(file.name)
-  context.videoProgress.value = isVideo ? INITIAL_VIDEO_PROGRESS : null
-  let acceptingProgress = isVideo
-  // 新手注意：上传进度像快递送达回执，只表示文件送到服务器，之后才是排队和解析。
+  context.fileName.value = file.name
+  context.uploadProgress.value = INITIAL_UPLOAD_PROGRESS
+  let acceptingProgress = true
+  // 新手注意：后端现在收完文件就返回 202，进度条只代表"送到服务器"，之后是排队和后台解析。
   // 做什么：只为仍在当前库的上传更新进度
   // 入参：本请求的 Axios 进度事件
   // 返回：无；已结束的请求不会改写后来的进度
   const reportProgress = (event: AxiosProgressEvent) => {
-    if (acceptingProgress && context.isCurrent(baseId)) context.videoProgress.value = readVideoUploadProgress(event)
+    if (acceptingProgress && context.isCurrent(baseId)) context.uploadProgress.value = readUploadProgress(event)
   }
   try {
-    await uploadKnowledgeDocumentFile(baseId, file, isVideo ? reportProgress : undefined)
+    await uploadKnowledgeDocumentFile(baseId, file, reportProgress)
     if (!context.isCurrent(baseId)) return
-    ElMessage.success('文件已上传并完成解析')
+    ElMessage.success('文件已提交，正在后台解析')
     await context.refresh()
   } catch (error) {
     if (context.isCurrent(baseId)) ElMessage.error(knowledgeUploadRequestMessage(error))
   } finally {
     acceptingProgress = false
-    context.videoProgress.value = null
+    context.uploadProgress.value = null
+    context.fileName.value = ''
     context.uploading.value = false
   }
 }
@@ -100,10 +102,11 @@ async function submitSelectedFile(event: Event, uploadFile: (file: File) => Prom
 // 返回：是否正在上传、选择事件与直接提交函数（供拖拽复用）
 export function useKnowledgeFileUpload(readBaseId: () => number, refresh: () => Promise<void>) {
   const fileUploading = ref(false)
-  const videoProgress = ref<VideoUploadProgress | null>(null)
+  const uploadProgress = ref<UploadProgress | null>(null)
+  const uploadingName = ref('')
   const scope = getCurrentScope()
   const context: FileUploadContext = {
-    uploading: fileUploading, videoProgress, refresh,
+    uploading: fileUploading, uploadProgress, fileName: uploadingName, refresh,
     isCurrent: (baseId) => scope?.active !== false && readBaseId() === baseId,
   }
 
@@ -122,5 +125,8 @@ export function useKnowledgeFileUpload(readBaseId: () => number, refresh: () => 
     return true
   }
 
-  return { fileUploading, videoProgress, selectKnowledgeFile: (event: Event) => submitSelectedFile(event, uploadFile), uploadFile }
+  return {
+    fileUploading, uploadProgress, uploadingName,
+    selectKnowledgeFile: (event: Event) => submitSelectedFile(event, uploadFile), uploadFile,
+  }
 }

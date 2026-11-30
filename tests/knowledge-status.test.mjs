@@ -5,7 +5,8 @@ import ts from 'typescript'
 
 const source = await readFile(new URL('../src/utils/knowledgeStatus.ts', import.meta.url), 'utf8')
 const compiled = ts.transpileModule(source, { compilerOptions: { module: ts.ModuleKind.ESNext } }).outputText
-const { documentStatusLabel, formatDocumentCount, formatChunkSpan, formatChunkCount, countKnowledgeCharacters } =
+const { documentStatusLabel, formatDocumentCount, formatChunkSpan, formatChunkCount, countKnowledgeCharacters,
+  isDocumentSettled, hasProcessingDocuments, documentFailureText, documentRenameNotice } =
   await import(`data:text/javascript;base64,${Buffer.from(compiled).toString('base64')}`)
 
 // 做什么：验证四个处理中状态各有文案且保持弱化样式
@@ -35,6 +36,44 @@ test('keeps unknown status values readable', () => {
   for (const status of [0, 7, -1]) {
     assert.deepEqual(documentStatusLabel(status), { text: '未知状态', tone: 'pending' })
   }
+})
+
+// 做什么：确认只有可检索和处理失败是终态，轮询据此停止
+// 入参：状态一到六及未知值
+// 返回：处理中状态被误判为终态（或反之）时断言失败
+test('only ready and failed statuses are settled', () => {
+  assert.deepEqual([1, 2, 3, 4].map(isDocumentSettled), [false, false, false, false])
+  assert.equal(isDocumentSettled(5), true)
+  assert.equal(isDocumentSettled(6), true)
+})
+
+// 做什么：判断列表是否还需要继续轮询
+// 入参：空列表、全部终态和含一个处理中的列表
+// 返回：存在处理中文档却返回 false（或反之）时断言失败
+test('detects documents that still need polling', () => {
+  assert.equal(hasProcessingDocuments([]), false)
+  assert.equal(hasProcessingDocuments([{ status: 5 }, { status: 6 }]), false)
+  assert.equal(hasProcessingDocuments([{ status: 5 }, { status: 3 }]), true)
+})
+
+// 做什么：失败行优先显示后端原因，缺少原因时给可操作兜底
+// 入参：失败状态配原因、空原因和空白原因，以及非失败状态
+// 返回：文案不符或非失败状态仍有提示时断言失败
+test('shows the failure reason only for failed documents', () => {
+  assert.equal(documentFailureText(6, '未识别到文字'), '未识别到文字')
+  assert.equal(documentFailureText(6, null), '解析失败，可点击重试')
+  assert.equal(documentFailureText(6, '   '), '解析失败，可点击重试')
+  assert.equal(documentFailureText(5, '未识别到文字'), '')
+  assert.equal(documentFailureText(1, null), '')
+})
+
+// 做什么：区分"只是改名"和"改名后又排队重切"两种结果
+// 入参：改名接口返回的文档状态
+// 返回：把重切当成普通改名（或反之）时断言失败
+test('tells a requeued rename apart from an in-place one', () => {
+  assert.equal(documentRenameNotice(1), '已改名，正在重新切分')
+  assert.equal(documentRenameNotice(5), '已改名')
+  assert.equal(documentRenameNotice(6), '已改名')
 })
 
 // 做什么：检查空库和有文档的库均展示篇数单位

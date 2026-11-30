@@ -18,6 +18,31 @@ export function documentStatusLabel(status: number): DocumentStatusLabel {
   return documentStatuses[status] ?? { text: '未知状态', tone: 'pending' }
 }
 
+const READY_STATUS = 5
+const FAILED_STATUS = 6
+
+// 做什么：判断一篇文档是否已经有终态，不再需要轮询
+// 入参：文档的数字状态
+// 返回：可检索或处理失败时为 true，其余处理中的状态为 false
+export function isDocumentSettled(status: number): boolean {
+  return status === READY_STATUS || status === FAILED_STATUS
+}
+
+// 做什么：判断当前列表里是否还有需要等待的文档
+// 入参：当前页的文档列表（只用到状态字段）
+// 返回：存在处理中的文档时为 true
+export function hasProcessingDocuments(documents: ReadonlyArray<{ status: number }>): boolean {
+  return documents.some((document) => !isDocumentSettled(document.status))
+}
+
+// 做什么：决定失败行的提示文案
+// 入参：文档状态和失败原因
+// 返回：失败行显示原因，原因缺失时给兜底文案；其他状态返回空字符串
+export function documentFailureText(status: number, failureReason: string | null): string {
+  if (status !== FAILED_STATUS) return ''
+  return failureReason?.trim() || '解析失败，可点击重试'
+}
+
 // 做什么：为库的文档数加上单位
 // 入参：文档数量
 // 返回：带篇数单位的文案
@@ -43,11 +68,25 @@ export function formatChunkCount(count: number): string {
   return `共 ${count} 段`
 }
 
+// 做什么：判断改名是否会让后端重切（返回状态 1 表示标题无法就地替换 heading）
+// 入参：改名接口返回的文档状态
+// 返回：需要重新切分时的提示文案，直接改成功时为普通提示
+export function documentRenameNotice(status: number): string {
+  return status === 1 ? '已改名，正在重新切分' : '已改名'
+}
+
 // 做什么：显示服务器返回的日期和小时分钟
 // 入参：服务器的 ISO 时间字符串
 // 返回：日期加空格和时分
 export function formatKnowledgeTime(isoTime: string): string {
   return isoTime.replace('T', ' ').slice(0, 16)
+}
+
+// 做什么：只取月和日，给卡片这类窄空间用
+// 入参：服务器的 ISO 时间字符串
+// 返回：月-日；格式不对时返回空字符串
+export function formatKnowledgeDate(isoTime: string): string {
+  return /^\d{4}-\d{2}-\d{2}/.test(isoTime) ? isoTime.slice(5, 10) : ''
 }
 
 // 做什么：按 Unicode 字符计算已经输入的长度

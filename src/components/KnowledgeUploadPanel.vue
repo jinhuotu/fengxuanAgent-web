@@ -1,21 +1,29 @@
 <script setup lang="ts">
-import { onMounted, ref } from 'vue'
+import { computed, onMounted, ref } from 'vue'
 import { listKnowledgeFileTypes } from '@/api/knowledge'
 import { KNOWLEDGE_FILE_ACCEPT, useKnowledgeFileUpload } from '@/composables/useKnowledgeFileUpload'
 import type { KnowledgeFileType } from '@/types/knowledge'
-import { VIDEO_PARSE_MINUTES, VIDEO_QUEUE_MINUTES } from '@/utils/knowledgeFileType'
+import { isVideoFilename, VIDEO_PARSE_MINUTES, VIDEO_QUEUE_MINUTES } from '@/utils/knowledgeFileType'
 
-const props = defineProps<{ knowledgeBaseId: number; disabled?: boolean }>()
+// 新手注意：面板常驻页面；expanded 预留给以后想收起的场景，上传进行中无论怎么设都会强制显示进度
+const props = withDefaults(
+  defineProps<{ knowledgeBaseId: number; disabled?: boolean; expanded?: boolean }>(), { expanded: true },
+)
 const emit = defineEmits<{ uploaded: [] }>()
 const fileInput = ref<HTMLInputElement>()
 const fileTypes = ref<KnowledgeFileType[]>([])
 const typesError = ref('')
 const dragging = ref(false)
-const { fileUploading, videoProgress, selectKnowledgeFile, uploadFile } = useKnowledgeFileUpload(
+const { fileUploading, uploadProgress, uploadingName, selectKnowledgeFile, uploadFile } = useKnowledgeFileUpload(
   () => props.knowledgeBaseId, async () => { emit('uploaded') },
 )
+const visible = computed(() => props.expanded || fileUploading.value)
+const enabledTypes = computed(() => fileTypes.value.filter((item) => item.enabled))
+const disabledTypes = computed(() => fileTypes.value.filter((item) => !item.enabled))
+// 视频仍要排队等转写名额，只有这一档需要额外说明等待时长
+const uploadingVideo = computed(() => isVideoFilename(uploadingName.value))
 
-// 做什么：读取后端类型清单，让卡片与真实解析能力一致
+// 做什么：读取后端类型清单，让提示与真实解析能力一致
 // 入参：无
 // 返回：无；失败时只提示，不挡手动选择文件
 async function loadFileTypes(): Promise<void> {
@@ -44,39 +52,46 @@ async function handleDrop(event: DragEvent): Promise<void> {
   if (file) await uploadFile(file)
 }
 
+// 做什么：鼠标悬停在某类文件上时，列出它包含的具体后缀
+// 入参：一条类型记录
+// 返回：提示文案
+function typeHint(item: KnowledgeFileType): string {
+  return item.enabled ? `支持：${item.extensions.join('、')}` : `${item.name}：${item.note}`
+}
+
 onMounted(loadFileTypes)
 </script>
 
 <template>
-  <section class="upload-panel">
+  <section v-if="visible" class="upload-panel">
     <div class="drop-zone" :class="{ 'is-dragging': dragging, 'is-busy': fileUploading || disabled }"
       role="button" tabindex="0" @click="openPicker" @keydown.enter.prevent="openPicker"
       @keydown.space.prevent="openPicker" @dragover.prevent="dragging = true"
       @dragleave.prevent="dragging = false" @drop.prevent="handleDrop">
       <input ref="fileInput" type="file" :accept="KNOWLEDGE_FILE_ACCEPT" hidden @change="selectKnowledgeFile" />
-      <template v-if="videoProgress">
-        <p v-if="videoProgress.transferred" class="drop-title" role="status">视频已发送，等待排队或解析</p>
+      <template v-if="uploadProgress">
+        <p v-if="uploadProgress.transferred" class="drop-title" role="status">文件已发送，正在后台解析</p>
         <template v-else>
-          <p class="drop-title">正在上传视频<span v-if="videoProgress.percent !== null"> {{ videoProgress.percent }}%</span></p>
-          <progress class="upload-progress" :value="videoProgress.percent ?? undefined" max="100" aria-label="视频上传进度" />
-          <p v-if="videoProgress.estimatedSeconds !== null" class="drop-hint">上传预计还需 {{ videoProgress.estimatedSeconds }} 秒</p>
+          <p class="drop-title">正在发送<span v-if="uploadProgress.percent !== null"> {{ uploadProgress.percent }}%</span></p>
+          <progress class="upload-progress" :value="uploadProgress.percent ?? undefined" max="100" aria-label="文件上传进度" />
+          <p v-if="uploadProgress.estimatedSeconds !== null" class="drop-hint">上传预计还需 {{ uploadProgress.estimatedSeconds }} 秒</p>
         </template>
-        <p class="drop-hint">发送后，排队最多 {{ VIDEO_QUEUE_MINUTES }} 分钟，解析最多 {{ VIDEO_PARSE_MINUTES }} 分钟</p>
+        <p v-if="uploadingVideo && uploadProgress.transferred" class="drop-hint">
+          视频要排队等转写名额，最多 {{ VIDEO_QUEUE_MINUTES }} 分钟，解析最多 {{ VIDEO_PARSE_MINUTES }} 分钟
+        </p>
       </template>
       <template v-else>
-        <p class="drop-title">{{ fileUploading ? '正在上传并解析…' : '把文件拖到这里，或点击选择' }}</p>
-        <p class="drop-hint">单个视频不超过 200 MB，其他文件不超过 10 MB。视频解析较慢，请耐心等待</p>
+        <p class="drop-title">{{ fileUploading ? '正在发送…' : '把文件拖到这里，或点击选择' }}</p>
+        <p class="drop-hint">单个视频不超过 200 MB，其他文件不超过 10 MB；发送后自动解析，完成后可直接检索</p>
       </template>
     </div>
 
     <p v-if="typesError" class="types-error">{{ typesError }}</p>
-    <ul v-else class="type-grid">
-      <li v-for="item in fileTypes" :key="item.kind" class="type-card" :class="{ 'is-disabled': !item.enabled }">
-        <span class="type-name">{{ item.name }}</span>
-        <span class="type-ext">{{ item.extensions.join(' · ') }}</span>
-        <span v-if="item.enabled" class="type-ready">可解析</span>
-        <span v-else class="type-note">{{ item.note }}</span>
-      </li>
+    <!-- 新手注意：类型只是一行提示，不再是七张卡片；具体后缀放到悬停提示里 -->
+    <ul v-else class="type-chips" aria-label="支持的文件类型">
+      <li v-for="item in enabledTypes" :key="item.kind" class="type-chip" :title="typeHint(item)">{{ item.name }}</li>
+      <li v-for="item in disabledTypes" :key="item.kind" class="type-chip is-disabled"
+        :title="typeHint(item)">{{ item.name }}</li>
     </ul>
   </section>
 </template>
@@ -84,19 +99,21 @@ onMounted(loadFileTypes)
 <style scoped>
 .upload-panel {
   display: grid;
-  gap: 14px;
+  gap: 10px;
   margin-bottom: 20px;
 }
 
 .drop-zone {
   display: grid;
   justify-items: center;
-  gap: 6px;
-  padding: 30px 16px;
+  gap: 4px;
+  padding: 18px 16px;
   border: 1.5px dashed var(--color-line);
   border-radius: var(--radius-card);
   background: var(--color-surface);
   cursor: pointer;
+  /* 提示文字不允许选中，否则鼠标移到字上会变成 I 形光标 */
+  user-select: none;
   transition: border-color var(--transition-base), background var(--transition-base);
 }
 
@@ -113,7 +130,7 @@ onMounted(loadFileTypes)
 .drop-title {
   margin: 0;
   color: var(--color-ink);
-  font-size: 16px;
+  font-size: 15px;
   font-weight: 600;
 }
 
@@ -135,48 +152,28 @@ onMounted(loadFileTypes)
   font-size: 13px;
 }
 
-.type-grid {
-  display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
-  gap: 10px;
+.type-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
   margin: 0;
   padding: 0;
   list-style: none;
 }
 
-.type-card {
-  display: grid;
-  gap: 4px;
-  padding: 12px 14px;
-  border: 1px solid var(--color-line);
-  border-radius: var(--radius-control);
-  background: var(--color-surface);
-}
-
-.type-card.is-disabled {
+.type-chip {
+  padding: 3px 10px;
+  border-radius: var(--radius-pill);
   background: var(--color-sidebar);
-  border-style: dashed;
-}
-
-.type-name {
-  color: var(--color-ink);
-  font-size: 14px;
-  font-weight: 600;
-}
-
-.type-ext {
   color: var(--color-text-muted);
   font-size: 12px;
-  overflow-wrap: anywhere;
+  line-height: 1.5;
+  cursor: default;
+  user-select: none;
 }
 
-.type-ready {
-  color: var(--color-accent);
-  font-size: 12px;
-}
-
-.type-note {
+.type-chip.is-disabled {
   color: var(--color-text-faint);
-  font-size: 12px;
+  text-decoration: line-through;
 }
 </style>

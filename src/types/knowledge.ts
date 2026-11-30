@@ -19,6 +19,20 @@ export interface KnowledgeDocument {
   file_name: string | null
   file_size: number | null
   created_at: string
+  // 解析失败的原因，仅状态为 6 时有值；列表接口已直接返回，不必逐行再查
+  failure_reason: string | null
+}
+
+// 上传文件只完成接收，后端返回 202 的待处理文档（比列表项多一个 document_id）
+export interface KnowledgeFileUploadAccepted extends KnowledgeDocument {
+  document_id: number
+}
+
+export interface KnowledgeDocumentTaskStatus {
+  document_id: number
+  status: number
+  failure_reason: string | null
+  updated_at: string
 }
 
 export interface KnowledgeFileType {
@@ -79,4 +93,10 @@ export interface KnowledgeBaseCreate {
 export interface KnowledgeDocumentCreate {
   title: string
   content: string
+}
+
+// 只提交要改的字段：名称不能为空，说明传空串表示清空
+export interface KnowledgeBaseUpdate {
+  name?: string
+  description?: string
 }

@@ -4,19 +4,22 @@ import { ElMessage, type FormInstance, type FormRules } from 'element-plus'
 import { computed, reactive, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import {
-  deleteKnowledgeDocument, listKnowledgeBases, listKnowledgeDocumentChunks, listKnowledgeDocuments, uploadKnowledgeDocument,
+  deleteKnowledgeDocument, listKnowledgeBases, listKnowledgeDocumentChunks, listKnowledgeDocuments,
+  renameKnowledgeDocument, retryKnowledgeDocument, uploadKnowledgeDocument,
 } from '@/api/knowledge'
 import KnowledgeDocumentDrawer from '@/components/KnowledgeDocumentDrawer.vue'
+import KnowledgeDocumentTable from '@/components/KnowledgeDocumentTable.vue'
 import KnowledgeTableCard from '@/components/KnowledgeTableCard.vue'
 import KnowledgeUploadPanel from '@/components/KnowledgeUploadPanel.vue'
 import {
   BASE_NOT_FOUND_CODE, DOCUMENT_NOT_FOUND_CODE, knowledgeNotFoundCode, knowledgeRequestMessage, useKnowledgeDeletion,
 } from '@/composables/knowledgeManagement'
+import { useKnowledgeDocumentPolling } from '@/composables/useKnowledgeDocumentPolling'
 import type { ApiResponse } from '@/types/api'
 import type { KnowledgeBase, KnowledgeChunk, KnowledgeDocument } from '@/types/knowledge'
 import {
-  countKnowledgeCharacters, documentSourceLabel, documentStatusLabel, fileTypeLabel, formatDocumentCount,
-  formatFileSize, formatKnowledgeTime,
+  countKnowledgeCharacters, documentFailureText, documentRenameNotice, documentSourceLabel, documentStatusLabel,
+  fileTypeLabel, formatDocumentCount, formatFileSize, hasProcessingDocuments,
 } from '@/utils/knowledgeStatus'
 
 const FIRST_PAGE = 1
@@ -27,10 +30,10 @@ const MAX_CONTENT_LENGTH = 50000
 const DOCUMENTS_ROUTE = 'knowledge-documents'
 const BASES_ROUTE = 'knowledge'
 const PROCESSING_ERROR_CODE = 5000
-const statusTagType = { ready: 'success', pending: 'info', failed: 'danger' } as const
 const route = useRoute()
 const router = useRouter()
 const { confirmDelete, deletingIds } = useKnowledgeDeletion()
+const retryingIds = reactive(new Set<number>())
 const knowledgeBaseId = computed(readKnowledgeBaseId)
 const knowledgeBase = ref<KnowledgeBase | null>(null)
 const documents = ref<KnowledgeDocument[]>([])
@@ -56,6 +59,12 @@ const uploading = ref(false)
 const uploadError = ref('')
 const uploadFormRef = ref<FormInstance>()
 const uploadForm = reactive({ title: '', content: '' })
+const polling = useKnowledgeDocumentPolling({
+  // 离开文档页或切到别的库时不再继续轮询
+  shouldContinue: () => route.name === DOCUMENTS_ROUTE && hasProcessingDocuments(documents.value),
+  // 新手注意：静默刷新不能显示骨架屏，否则列表每两秒闪一下
+  refresh: async () => { await loadDocuments(currentPage.value, false, currentPage.value, true) },
+})
 const uploadRules: FormRules = {
   title: [{ type: 'string', required: true, whitespace: true, max: MAX_TITLE_LENGTH,
     message: '请输入 1–100 字的标题', trigger: 'blur' }],
@@ -63,6 +72,16 @@ const uploadRules: FormRules = {
     { required: true, message: '请输入纯文本正文', trigger: 'blur' },
     { asyncValidator: validateContent, trigger: 'blur' },
   ],
+}
+
+const renameVisible = ref(false)
+const renaming = ref(false)
+const renameError = ref('')
+const renameFormRef = ref<FormInstance>()
+const renameForm = reactive({ id: 0, title: '' })
+const renameRules: FormRules = {
+  title: [{ type: 'string', required: true, whitespace: true, max: MAX_TITLE_LENGTH,
+    message: '请输入 1–100 字的标题', trigger: 'blur' }],
 }
 
 // 做什么：把链接中的参数转换成可查询的知识库编号
@@ -75,7 +94,7 @@ function readKnowledgeBaseId(): number {
   return Number.isSafeInteger(id) && id > 0 ? id : 0
 }
 
-// 做什么：为每行文档预备状态、来源、类型与大小文案
+// 做什么：为每行文档预备状态、类型、副标题、大小与失败原因文案
 // 入参：无，读取已加载的文档
 // 返回：带可读标签和颜色的表格行
 function displayDocumentRows() {
@@ -83,8 +102,12 @@ function displayDocumentRows() {
     ...document,
     statusLabel: documentStatusLabel(document.status),
     typeLabel: fileTypeLabel(document.file_type),
-    sourceLabel: documentSourceLabel(document.source_type),
-    sizeText: formatFileSize(document.file_size),
+    subLabel: document.file_name ? `${documentSourceLabel(document.source_type)} · ${document.file_name}`
+      : documentSourceLabel(document.source_type),
+    // 新手注意：文件看体积、粘贴看字数，一列只显示一个数，另一个放到悬停提示里
+    sizeText: document.file_size === null ? `${document.char_count} 字` : formatFileSize(document.file_size),
+    sizeHint: `${formatFileSize(document.file_size)} · ${document.char_count} 字`,
+    failureText: documentFailureText(document.status, document.failure_reason),
   }))
 }
 
@@ -134,14 +157,19 @@ async function returnToKnowledgeBases(): Promise<void> {
 }
 
 // 做什么：加载指定页文档，需要时先获取库名及文档数
-// 入参：请求页码、是否刷新库元数据、需要保留的页码
+// 入参：请求页码、是否刷新库元数据、需要保留的页码、是否只做后台静默刷新
 // 返回：无；不可见时返回库列表，其他失败保留重试
-async function loadDocuments(page = currentPage.value, refreshBase = false, preferredPage = page): Promise<void> {
+async function loadDocuments(
+  page = currentPage.value, refreshBase = false, preferredPage = page, silent = false,
+): Promise<void> {
   const baseId = knowledgeBaseId.value
   const requestNumber = ++latestListRequest
-  currentPage.value = page
-  loading.value = true
-  loadError.value = ''
+  // 新手注意：静默刷新不碰 loading 和 loadError，否则表格会每两秒闪一次骨架屏
+  if (!silent) {
+    currentPage.value = page
+    loading.value = true
+    loadError.value = ''
+  }
   try {
     if (!baseId) return await returnToKnowledgeBases()
     if (refreshBase || !knowledgeBase.value) {
@@ -154,16 +182,20 @@ async function loadDocuments(page = currentPage.value, refreshBase = false, pref
     if (!requestIsCurrent(baseId, requestNumber)) return
     const lastPage = Math.max(FIRST_PAGE, Math.ceil(result.total / PAGE_SIZE))
     const nextPage = Math.min(preferredPage, lastPage)
-    if (nextPage !== page) return await loadDocuments(nextPage)
+    if (nextPage !== page) return await loadDocuments(nextPage, false, nextPage, silent)
     documents.value = result.items
     totalCount.value = result.total
     currentPage.value = result.page
   } catch (error) {
     if (!requestIsCurrent(baseId, requestNumber)) return
     if (isMissingBase(error)) return await returnToKnowledgeBases()
-    loadError.value = '加载知识库文档失败，请重试'
+    if (!silent) loadError.value = '加载知识库文档失败，请重试'
   } finally {
-    if (requestNumber === latestListRequest) loading.value = false
+    if (requestNumber === latestListRequest) {
+      if (!silent) loading.value = false
+      // 还有处理中的文档就继续等，全部到终态后轮询自己停下
+      polling.start()
+    }
   }
 }
 
@@ -172,6 +204,7 @@ async function loadDocuments(page = currentPage.value, refreshBase = false, pref
 // 返回：无；离开文档页时不再发请求
 function openKnowledgeBase(): void {
   if (route.name !== DOCUMENTS_ROUTE) return
+  polling.stop()
   knowledgeBase.value = null
   documents.value = []
   totalCount.value = 0
@@ -204,6 +237,77 @@ async function removeDocument(document: KnowledgeDocument): Promise<void> {
     ElMessage.error(knowledgeRequestMessage(error, '删除文档失败，请重试'))
   } finally {
     deletingIds.delete(document.id)
+  }
+}
+
+// 做什么：把失败文档重新排队，并立刻刷新一次让状态回到处理中
+// 入参：被点击的失败文档行
+// 返回：无；成功或已在队列中都提示，随后由轮询接手
+async function retryDocument(document: KnowledgeDocument): Promise<void> {
+  const baseId = knowledgeBaseId.value
+  if (retryingIds.has(document.id)) return
+  retryingIds.add(document.id)
+  try {
+    const task = await retryKnowledgeDocument(baseId, document.id)
+    if (baseId !== knowledgeBaseId.value) return
+    // 新手注意：202 是新入队，200 表示后端队列里已有这条任务，两种都算成功。
+    ElMessage.success(task.status === 1 ? '已重新排队，稍后会自动更新状态' : '文档已在队列中，请稍候')
+    await loadDocuments(currentPage.value, false, currentPage.value, true)
+  } catch (error) {
+    if (baseId !== knowledgeBaseId.value) return
+    if (isMissingBase(error)) return await returnToKnowledgeBases()
+    // 4014「原文件已清理」等文案由后端给出，这里原样展示
+    ElMessage.error(knowledgeRequestMessage(error, '重试失败，请稍后再试'))
+  } finally {
+    retryingIds.delete(document.id)
+  }
+}
+
+// 做什么：打开文档改名弹窗并带入当前标题
+// 入参：被点击的文档行
+// 返回：无
+function openRename(document: KnowledgeDocument): void {
+  renameForm.id = document.id
+  renameForm.title = document.title
+  renameError.value = ''
+  renameVisible.value = true
+}
+
+// 做什么：关闭改名弹窗后清空上次输入
+// 入参：无
+// 返回：无
+function resetRenameForm(): void {
+  renameFormRef.value?.resetFields()
+  renameError.value = ''
+}
+
+// 做什么：提交新标题，必要时让列表进入"重新切分"的轮询状态
+// 入参：无，使用弹窗里的表单
+// 返回：无；处理中被拒绝时显示后端文案
+async function submitRename(): Promise<void> {
+  if (renaming.value || !renameFormRef.value) return
+  const baseId = knowledgeBaseId.value
+  renaming.value = true
+  renameError.value = ''
+  try {
+    const valid = await renameFormRef.value.validate().catch(() => false)
+    if (!valid || baseId !== knowledgeBaseId.value) return
+    const documentId = renameForm.id
+    const document = await renameKnowledgeDocument(baseId, documentId, renameForm.title.trim())
+    if (baseId !== knowledgeBaseId.value) return
+    renameVisible.value = false
+    // 新手注意：返 1 说明标题替换不了 heading，后端已自动排队重切，页面要继续轮询等它变成可检索。
+    ElMessage.success(documentRenameNotice(document.status))
+    // 抽屉如果正开着这篇文档，标题也要跟着变，否则用户会以为没改成功
+    const opened = preview.document
+    if (opened && opened.id === documentId) preview.document = { ...opened, title: document.title }
+    await loadDocuments(currentPage.value, false, currentPage.value, true)
+  } catch (error) {
+    if (baseId !== knowledgeBaseId.value) return
+    if (isMissingBase(error)) return await returnToKnowledgeBases()
+    renameError.value = knowledgeRequestMessage(error, '改名失败，请重试')
+  } finally {
+    renaming.value = false
   }
 }
 
@@ -286,7 +390,8 @@ async function submitUpload(): Promise<void> {
     await uploadKnowledgeDocument(baseId, { title: uploadForm.title.trim(), content: uploadForm.content })
     if (baseId !== knowledgeBaseId.value) return
     uploadVisible.value = false
-    ElMessage.success('已上传并完成切分')
+    // 粘贴正文仍是同步切分，返回即已完成
+    ElMessage.success('已保存并完成切分')
     await loadDocuments(FIRST_PAGE, true)
   } catch (error) {
     if (baseId !== knowledgeBaseId.value) return
@@ -305,52 +410,51 @@ watch(knowledgeBaseId, openKnowledgeBase, { immediate: true })
     :total="totalCount" :skeleton="loading && !documents.length"
     @retry="loadDocuments(currentPage, true)" @page-change="loadDocuments">
     <template #heading>
-      <RouterLink :to="{ name: BASES_ROUTE }" class="back-to-knowledge">← 知识库</RouterLink>
-      <h1>{{ knowledgeBase?.name ?? '知识库文档' }}</h1>
-      <p v-if="knowledgeBase">{{ formatDocumentCount(knowledgeBase.document_count) }}</p>
+      <!-- 新手注意：这个插槽整体是一行 flex，里面必须只有一个根元素，否则返回链接会被横排挤到标题左边 -->
+      <div>
+        <nav class="page-breadcrumb" aria-label="面包屑">
+          <RouterLink :to="{ name: BASES_ROUTE }">知识库</RouterLink>
+          <span aria-hidden="true">/</span>
+          <span aria-current="page">文档</span>
+        </nav>
+        <h1>{{ knowledgeBase?.name ?? '知识库文档' }}</h1>
+        <p v-if="knowledgeBase">{{ formatDocumentCount(knowledgeBase.document_count) }}</p>
+      </div>
     </template>
     <template #actions>
-      <el-button type="primary" class="ink-button" :disabled="!knowledgeBase || loading || uploading"
-        @click="uploadVisible = true">粘贴正文</el-button>
+      <el-button :disabled="!knowledgeBase || loading || uploading" @click="uploadVisible = true">粘贴正文</el-button>
     </template>
-    <KnowledgeUploadPanel :knowledge-base-id="knowledgeBaseId" :disabled="!knowledgeBase || loading || uploading"
-      @uploaded="loadDocuments(FIRST_PAGE, true)" />
-    <el-table :data="documentRows" row-key="id" class="data-table" empty-text="这个知识库还没有文档，先上传一篇">
-      <el-table-column prop="title" label="标题" min-width="200" show-overflow-tooltip class-name="is-primary" />
-      <el-table-column label="来源" width="110">
-        <template #default="{ row }">{{ row.sourceLabel }}</template>
-      </el-table-column>
-      <el-table-column label="类型" width="90">
-        <template #default="{ row }">{{ row.typeLabel }}</template>
-      </el-table-column>
-      <el-table-column label="大小" width="100" class-name="is-faint">
-        <template #default="{ row }">{{ row.sizeText }}</template>
-      </el-table-column>
-      <el-table-column label="字数" width="100">
-        <template #default="{ row }">{{ row.char_count }} 字</template>
-      </el-table-column>
-      <el-table-column label="状态" width="130">
-        <template #default="{ row }">
-          <el-tag :type="statusTagType[row.statusLabel.tone as keyof typeof statusTagType]">
-            {{ row.statusLabel.text }}
-          </el-tag>
-        </template>
-      </el-table-column>
-      <el-table-column label="创建时间" width="170" class-name="is-faint">
-        <template #default="{ row }">{{ formatKnowledgeTime(row.created_at) }}</template>
-      </el-table-column>
-      <el-table-column label="操作" width="155">
-        <template #default="{ row }">
-          <el-button link type="primary" @click="openDocumentPreview(row)">查看原文</el-button>
-          <el-button link type="danger" :loading="deletingIds.has(row.id)" @click="removeDocument(row)">删除</el-button>
-        </template>
-      </el-table-column>
-    </el-table>
+    <template #empty>
+      <div class="docs-empty">
+        <h2>这个库还是空的</h2>
+        <p>把文件拖到上方上传区，或直接粘贴一段正文，解析完成后 AI 回答时就能引用</p>
+        <el-button :disabled="!knowledgeBase || loading" @click="uploadVisible = true">粘贴正文</el-button>
+      </div>
+    </template>
+    <KnowledgeUploadPanel :knowledge-base-id="knowledgeBaseId"
+      :disabled="!knowledgeBase || loading || uploading" @uploaded="loadDocuments(FIRST_PAGE, true)" />
+    <KnowledgeDocumentTable :rows="documentRows" :deleting-ids="deletingIds" :retrying-ids="retryingIds"
+      @preview="openDocumentPreview" @rename="openRename" @retry="retryDocument" @remove="removeDocument" />
   </KnowledgeTableCard>
 
   <KnowledgeDocumentDrawer v-model="preview.visible" :title="preview.document?.title ?? ''"
     :chunks="preview.items" :total="preview.total" :page="preview.page" :page-size="CHUNK_PAGE_SIZE"
     :loading="preview.loading" :error="preview.error" @page-change="loadDocumentChunks" @retry="loadDocumentChunks()" />
+
+  <el-dialog v-model="renameVisible" title="修改文档标题" width="min(440px, calc(100% - 32px))"
+    :show-close="!renaming" :close-on-click-modal="!renaming" :close-on-press-escape="!renaming"
+    @closed="resetRenameForm">
+    <el-form ref="renameFormRef" :model="renameForm" :rules="renameRules" :disabled="renaming"
+      label-position="top" @submit.prevent="submitRename">
+      <el-form-item label="标题" prop="title">
+        <el-input v-model="renameForm.title" :maxlength="MAX_TITLE_LENGTH"
+          :count-graphemes="countKnowledgeCharacters" />
+      </el-form-item>
+      <p v-if="renameError" class="upload-error" role="alert">{{ renameError }}</p>
+      <el-button native-type="submit" type="primary" class="ink-button" :loading="renaming">保存</el-button>
+      <el-button :disabled="renaming" @click="renameVisible = false">取消</el-button>
+    </el-form>
+  </el-dialog>
 
   <el-dialog v-model="uploadVisible" title="上传文档" width="min(640px, calc(100% - 32px))"
     :show-close="!uploading" :close-on-click-modal="!uploading" :close-on-press-escape="!uploading"
@@ -372,15 +476,25 @@ watch(knowledgeBaseId, openKnowledgeBase, { immediate: true })
 </template>
 
 <style scoped>
-.back-to-knowledge {
-  display: inline-block;
-  margin-bottom: 10px;
-  color: var(--color-text-muted);
-  font-size: 13px;
+.docs-empty {
+  display: grid;
+  justify-items: center;
+  gap: 10px;
+  padding: 48px 20px;
+  text-align: center;
+  user-select: none;
 }
 
-.back-to-knowledge:hover {
-  color: var(--color-text);
+.docs-empty h2 {
+  margin: 0;
+  font-size: 16px;
+  font-weight: 650;
+}
+
+.docs-empty p {
+  margin: 0 0 4px;
+  color: var(--color-text-muted);
+  font-size: 14px;
 }
 
 .upload-error {
