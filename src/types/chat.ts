@@ -13,15 +13,21 @@ export interface ChatSession {
   knowledge_base_id?: number | null
 }
 
-/** 本轮回答引用的知识库切片；字段与后端 references 事件对齐。 */
+/** 引用来源：一为知识库文档切片，二为用户成果切片。 */
+export type ReferenceSourceKind = 1 | 2
+
+/** 本轮回答引用的切片；字段与后端 references 事件对齐。 */
 export interface ChatReference {
   index: number
   chunk_id: number
-  document_id: number
+  // 升级前保存的历史快照没有来源字段，按文档切片展示
+  document_id: number | null
   heading_path: string
   char_start: number
   char_end: number
   score: number
+  source_kind?: ReferenceSourceKind
+  artifact_id?: number | null
 }
 
 export interface ChatMessage {

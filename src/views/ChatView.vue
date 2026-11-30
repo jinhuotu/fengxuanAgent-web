@@ -20,7 +20,7 @@ import type { ChatMessage, ChatReference } from '@/types/chat'
 import type { KnowledgeBase } from '@/types/knowledge'
 import type { PlanProject } from '@/types/plan'
 import { suggestArtifactTitle, ARTIFACT_TITLE_LENGTH } from '@/utils/artifactView'
-import { resolveMessageReferences } from '@/utils/chatReferences'
+import { resolveMessageReferences, isArtifactReference } from '@/utils/chatReferences'
 import { isNearBottom } from '@/utils/chatScroll'
 import { loadKnowledgeBasePages } from '@/utils/knowledgePages'
 import { PLAN_KIND } from '@/utils/planStatus'
@@ -622,11 +622,13 @@ onBeforeUnmount(unmountChat)
       </div>
       <ol class="reference-cards">
         <li v-for="reference in panelReferences" :key="reference.index">
-          <button type="button" class="reference-card" :aria-label="`查看第 ${reference.index} 条参考资料原文`"
+          <button type="button" class="reference-card"
+            :aria-label="`查看第 ${reference.index} 条${isArtifactReference(reference) ? '成果' : '参考资料'}原文`"
             @click="openReference(reference)">
             <span class="reference-card-index">{{ reference.index }}</span>
             <span class="reference-card-body">
-              <strong>{{ reference.heading_path }}</strong>
+              <strong><span v-if="isArtifactReference(reference)" class="reference-card-tag">成果</span>{{
+                reference.heading_path }}</strong>
               <small>相关度 {{ referenceScoreLabel(reference.score) }} · 查看原文</small>
             </span>
           </button>
@@ -1023,6 +1025,20 @@ onBeforeUnmount(unmountChat)
   font-weight: 500;
   line-height: 1.5;
   overflow-wrap: anywhere;
+}
+
+/* 成果和资料同列时，小签先说明这是自己的产出 */
+.reference-card-tag {
+  display: inline-block;
+  margin-right: 6px;
+  padding: 0 6px;
+  border-radius: var(--radius-pill);
+  background: var(--color-primary-soft);
+  color: var(--color-primary);
+  font-size: 11px;
+  font-weight: 500;
+  line-height: 18px;
+  vertical-align: 1px;
 }
 
 .reference-card-body small {

@@ -2,34 +2,45 @@
 import { ElMessage } from 'element-plus'
 import { onBeforeUnmount, reactive, watch } from 'vue'
 import { getKnowledgeChunk } from '@/api/knowledge'
+import { getArtifact } from '@/api/plan'
 import { knowledgeNotFoundCode, knowledgeRequestMessage } from '@/composables/knowledgeManagement'
 import type { ChatReference } from '@/types/chat'
-import type { KnowledgeChunkDetail } from '@/types/knowledge'
+import { artifactReferenceDetail, documentReferenceDetail, isArtifactReference, type ReferenceDetail } from '@/utils/chatReferences'
 
 const CHUNK_NOT_FOUND_CODE = 4003
+const ARTIFACT_NOT_FOUND_CODE = 6007
 type ReferencePreview = {
   visible: boolean
   loading: boolean
   error: string
-  detail: KnowledgeChunkDetail | null
-  score: number
+  detail: ReferenceDetail | null
 }
 
-// 做什么：清除旧内容并读取本次点击的切片
+// 做什么：按引用来源取原文，文档读切片、成果读整篇
+// 入参：一条完整引用
+// 返回：抽屉要展示的标题、标签与正文
+async function loadDetail(reference: ChatReference): Promise<ReferenceDetail> {
+  if (!isArtifactReference(reference)) {
+    return documentReferenceDetail(await getKnowledgeChunk(reference.chunk_id), reference.score)
+  }
+  if (reference.artifact_id == null) throw new Error('这条引用已失效或无权访问')
+  return artifactReferenceDetail(await getArtifact(reference.artifact_id), reference)
+}
+
+// 做什么：清除旧内容并读取本次点击的原文
 // 入参：抽屉状态、完整引用及请求是否还有效的判断函数
 // 返回：无；失效引用提示后关闭，其他错误在抽屉中显示
 async function loadReference(preview: ReferencePreview, reference: ChatReference, isCurrent: () => boolean): Promise<void> {
   preview.detail = null
   preview.error = ''
-  preview.score = reference.score
   preview.loading = true
   preview.visible = true
   try {
-    const detail = await getKnowledgeChunk(reference.chunk_id)
+    const detail = await loadDetail(reference)
     if (isCurrent()) preview.detail = detail
   } catch (error) {
     if (!isCurrent()) return
-    if (knowledgeNotFoundCode(error) === CHUNK_NOT_FOUND_CODE) {
+    if (isMissingReference(error)) {
       preview.loading = false
       preview.visible = false
       ElMessage.error('引用已失效或无权访问')
@@ -41,11 +52,19 @@ async function loadReference(preview: ReferencePreview, reference: ChatReference
   }
 }
 
+// 做什么：识别文档切片和成果被删除后的 404
+// 入参：捕获的异常
+// 返回：两种来源的未找到错误为真
+function isMissingReference(error: unknown): boolean {
+  const code = knowledgeNotFoundCode(error)
+  return code === CHUNK_NOT_FOUND_CODE || code === ARTIFACT_NOT_FOUND_CODE
+}
+
 // 做什么：给当前对话页创建引用抽屉，并在换会话或换账号时使旧请求失效
 // 入参：读取当前会话编号与登录凭证的函数
 // 返回：抽屉状态和打开动作；关闭或页面卸载后不接收旧结果
 export function useChatReferenceDrawer(readSessionId: () => number, readToken: () => string | null) {
-  const referencePreview = reactive<ReferencePreview>({ visible: false, loading: false, error: '', detail: null, score: 0 })
+  const referencePreview = reactive<ReferencePreview>({ visible: false, loading: false, error: '', detail: null })
   let latestRequest = 0
 
   // 做什么：关闭抽屉、清空正文并使已发出的请求失效
@@ -53,7 +72,7 @@ export function useChatReferenceDrawer(readSessionId: () => number, readToken: (
   // 返回：无；关闭动作可以重复执行
   function closeReference(): void {
     latestRequest += 1
-    Object.assign(referencePreview, { visible: false, loading: false, error: '', detail: null, score: 0 })
+    Object.assign(referencePreview, { visible: false, loading: false, error: '', detail: null })
   }
 
   // 做什么：打开一条引用，只允许最新点击的响应写入抽屉

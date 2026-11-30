@@ -7,6 +7,7 @@
 
 import { computed, ref } from 'vue'
 import type { ChatMessage, ChatReference } from '@/types/chat'
+import { isArtifactReference } from '@/utils/chatReferences'
 import { referenceTitle } from '@/utils/knowledgeView'
 import { renderMarkdown } from '@/utils/markdown'
 
@@ -82,8 +83,10 @@ function toggleReferences(): void {
           </button>
           <ul v-show="referencesExpanded" class="reference-list">
             <li v-for="reference in references" :key="reference.index">
-              <button type="button" class="reference-link" :aria-label="`查看第 ${reference.index} 条参考资料原文`"
-                @click="emit('openReference', reference)">[{{ reference.index }}] {{ reference.heading_path }}</button>
+              <button type="button" class="reference-link"
+                :aria-label="`查看第 ${reference.index} 条${isArtifactReference(reference) ? '成果' : '参考资料'}原文`"
+                @click="emit('openReference', reference)">[{{ reference.index }}] <span
+                  v-if="isArtifactReference(reference)" class="reference-tag">成果</span>{{ reference.heading_path }}</button>
             </li>
           </ul>
         </div>
@@ -426,6 +429,19 @@ function toggleReferences(): void {
 .reference-link:focus-visible {
   background: var(--color-surface);
   color: var(--color-primary);
+}
+
+/* 成果与知识库资料混排时，用一个浅色小签标出这是自己的产出 */
+.reference-tag {
+  display: inline-block;
+  margin-right: 6px;
+  padding: 0 6px;
+  border-radius: var(--radius-pill);
+  background: var(--color-primary-soft);
+  color: var(--color-primary);
+  font-size: 11px;
+  line-height: 18px;
+  vertical-align: 1px;
 }
 
 @keyframes blink {

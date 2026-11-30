@@ -30,7 +30,12 @@ const responses = {
   '/api/chat/sessions': { items: [session], total: 1, page: 1, page_size: 20 },
   '/api/chat/sessions/1/messages': { session, total: 2, page: 1, page_size: 20, items: [
     { ...commonMessage, id: 1, role: 'user', content: '帮我梳理一下项目的实现思路。' },
-    { ...commonMessage, id: 2, role: 'assistant', content: '可以从三个部分推进：\n\n1. 明确需求与数据边界。\n2. 实现后端服务和前端交互。\n3. 验证权限、失败处理及页面体验。' },
+    // 一条文档引用加一条成果引用，用来核对混排时的小签和抽屉两种形态
+    { ...commonMessage, id: 2, role: 'assistant', content: '可以从三个部分推进：\n\n1. 明确需求与数据边界。\n2. 实现后端服务和前端交互。\n3. 验证权限、失败处理及页面体验。',
+      references: [
+        { index: 1, chunk_id: 18, document_id: 3, heading_path: '工作台 v1 方案 > 第2段', char_start: 0, char_end: 12, score: 1.62, source_kind: 1, artifact_id: null },
+        { index: 2, chunk_id: 41, document_id: null, heading_path: '工作台 v1 接口清单 · 第2段', char_start: 37, char_end: 47, score: 0.8379, source_kind: 2, artifact_id: 31 },
+      ] },
   ] },
   '/api/users': { items: [{ ...currentUser, roles: [{ code: 'admin', name: '管理员' }] }], total: 1, page: 1, page_size: 20 },
   '/api/plan/overview': {
@@ -77,6 +82,11 @@ const responses = {
       { id: 2, name: '技术规范', description: null, document_count: 5, created_at: CREATED_AT },
     ],
     total: 2, page: 1, page_size: 50,
+  },
+  // 文档引用的抽屉详情：切片正文与引用区间对齐
+  '/api/knowledge-chunks/18': {
+    chunk_id: 18, knowledge_base_id: 1, document_id: 3, document_title: '工作台 v1 方案', chunk_index: 1,
+    heading_path: '工作台 v1 方案 > 第2段', char_start: 0, char_end: 12, content: '成果与计划同一张表，按项目聚合。',
   },
 }
 
