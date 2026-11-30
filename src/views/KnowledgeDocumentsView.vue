@@ -44,6 +44,14 @@ const loading = ref(false)
 const loadError = ref('')
 let latestListRequest = 0
 let latestChunkRequest = 0
+
+// 做什么：记住是从知识库列表的哪一页进来的，返回时回到原页
+// 入参：无，读取进入本页时的查询串
+// 返回：合法页码；直接打开链接或参数非法时为第一页
+const sourcePage = computed(() => {
+  const raw = Number(route.query.from)
+  return Number.isInteger(raw) && raw >= FIRST_PAGE ? raw : FIRST_PAGE
+})
 const preview = reactive({
   visible: false,
   document: null as KnowledgeDocument | null,
@@ -412,11 +420,14 @@ watch(knowledgeBaseId, openKnowledgeBase, { immediate: true })
     <template #heading>
       <!-- 新手注意：这个插槽整体是一行 flex，里面必须只有一个根元素，否则返回链接会被横排挤到标题左边 -->
       <div>
-        <nav class="page-breadcrumb" aria-label="面包屑">
-          <RouterLink :to="{ name: BASES_ROUTE }">知识库</RouterLink>
-          <span aria-hidden="true">/</span>
-          <span aria-current="page">文档</span>
-        </nav>
+        <RouterLink :to="{ name: BASES_ROUTE, query: sourcePage > FIRST_PAGE ? { page: String(sourcePage) } : {} }"
+          class="page-back" title="返回知识库列表" aria-label="返回知识库列表">
+          <svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.75"
+            stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M10 13L5 8l5-5" />
+          </svg>
+          <span class="label">返回知识库</span>
+        </RouterLink>
         <h1>{{ knowledgeBase?.name ?? '知识库文档' }}</h1>
         <p v-if="knowledgeBase">{{ formatDocumentCount(knowledgeBase.document_count) }}</p>
       </div>

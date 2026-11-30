@@ -2,7 +2,7 @@
 import { isAxiosError } from 'axios'
 import { ElMessage, type FormInstance, type FormRules } from 'element-plus'
 import { onMounted, reactive, ref } from 'vue'
-import { useRouter } from 'vue-router'
+import { useRoute, useRouter } from 'vue-router'
 import { createKnowledgeBase, deleteKnowledgeBase, listKnowledgeBases, updateKnowledgeBase } from '@/api/knowledge'
 import KnowledgeTableCard from '@/components/KnowledgeTableCard.vue'
 import { BASE_NOT_FOUND_CODE, knowledgeNotFoundCode, knowledgeRequestMessage, useKnowledgeDeletion } from '@/composables/knowledgeManagement'
@@ -14,9 +14,10 @@ const FIRST_PAGE = 1
 const PAGE_SIZE = 20
 const MAX_NAME_LENGTH = 50
 const MAX_DESCRIPTION_LENGTH = 200
+const route = useRoute()
 const router = useRouter()
 const { confirmDelete, deletingIds } = useKnowledgeDeletion()
-const currentPage = ref(FIRST_PAGE)
+const currentPage = ref(pageFromQuery())
 const knowledgeBases = ref<KnowledgeBase[]>([])
 const totalCount = ref(0)
 const loading = ref(false)
@@ -39,6 +40,14 @@ const editError = ref('')
 const editFormRef = ref<FormInstance>()
 const editForm = reactive({ id: 0, name: '', description: '' })
 let latestListRequest = 0
+
+// 做什么：把文档页返回时带回的页码还原成可用的列表页
+// 入参：无，读取当前路由查询串
+// 返回：正整数页码；缺失、非数字或越界时回到第一页
+function pageFromQuery(): number {
+  const raw = Number(route.query.page)
+  return Number.isInteger(raw) && raw >= FIRST_PAGE ? raw : FIRST_PAGE
+}
 
 // 做什么：加载知识库的指定页，给失败保留重试入口
 // 入参：页码，默认重试当前页
@@ -89,9 +98,13 @@ async function removeKnowledgeBase(knowledgeBase: KnowledgeBase): Promise<void> 
 
 // 做什么：进入所选知识库的文档页
 // 入参：库列表中的一行
-// 返回：无；导航交给已有路由
+// 返回：无；导航交给已有路由，非第一页时把页码带过去供返回使用
 function openDocuments(knowledgeBase: KnowledgeBase): void {
-  void router.push({ name: 'knowledge-documents', params: { knowledgeBaseId: knowledgeBase.id } })
+  void router.push({
+    name: 'knowledge-documents',
+    params: { knowledgeBaseId: knowledgeBase.id },
+    query: currentPage.value > FIRST_PAGE ? { from: String(currentPage.value) } : {},
+  })
 }
 
 // 做什么：关闭弹窗后清除建库草稿和上次错误
@@ -168,7 +181,7 @@ async function submitEdit(): Promise<void> {
   }
 }
 
-onMounted(loadBases)
+onMounted(() => loadBases(currentPage.value))
 </script>
 
 <template>

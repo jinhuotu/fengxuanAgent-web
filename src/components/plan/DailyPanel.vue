@@ -170,7 +170,7 @@ onMounted(loadAll)
       </div>
 
       <div class="card-actions">
-        <el-button class="ink-button" :loading="saving" @click="submit">保存今天的记录</el-button>
+        <el-button type="primary" class="ink-button" :loading="saving" @click="submit">保存今天的记录</el-button>
         <span class="hint">同一天只保留一条，再保存会覆盖。</span>
       </div>
     </article>
