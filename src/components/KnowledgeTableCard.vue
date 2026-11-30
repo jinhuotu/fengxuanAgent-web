@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { useSlots } from 'vue'
 import SkeletonTable from '@/components/SkeletonTable.vue'
 
 defineProps<{
@@ -9,13 +10,16 @@ defineProps<{
   total: number
   // 首次加载且还没有任何数据：用骨架表占位，加载完直接换成真表格
   skeleton?: boolean
+  // 去掉白色圆角板和描边，让卡片网格直接浮在画布上，不再"白板上放白卡"
+  plain?: boolean
 }>()
 const emit = defineEmits<{ retry: []; pageChange: [page: number] }>()
+const slots = useSlots()
 </script>
 
 <template>
   <!-- 标题行在白板上方；表格、骨架屏、分页都装在同一块白色圆角板里 -->
-  <section class="knowledge-card">
+  <section class="knowledge-card" :class="{ 'is-plain': plain }">
     <header class="knowledge-heading">
       <slot name="heading" />
       <slot name="actions" />
@@ -27,10 +31,12 @@ const emit = defineEmits<{ retry: []; pageChange: [page: number] }>()
       </div>
       <template v-else>
         <SkeletonTable v-if="skeleton" :rows="6" :columns="4" label="正在加载列表" />
+        <!-- 新手注意：空态不是"没有数据的表格"，而是告诉用户下一步做什么，所以单独给一个插槽 -->
+        <slot v-else-if="total === 0 && slots.empty" name="empty" />
         <template v-else>
           <slot />
           <!-- 总数自己写成中文：组件库默认语言是英文，会显示成 "Total 2" -->
-          <el-pagination :current-page="currentPage" :page-size="pageSize" :total="total"
+          <el-pagination v-if="total > 0" :current-page="currentPage" :page-size="pageSize" :total="total"
             :disabled="loading" layout="slot, prev, pager, next" @update:current-page="emit('pageChange', $event)">
             <span class="data-total">共 {{ total }} 条</span>
           </el-pagination>
@@ -79,13 +85,27 @@ const emit = defineEmits<{ retry: []; pageChange: [page: number] }>()
   padding: 18px 0;
 }
 
+.knowledge-card.is-plain .data-panel {
+  padding: 0;
+  border: 0;
+  background: transparent;
+  overflow: visible;
+}
+
+/* 无外框时，分页上面那条分隔线没有依靠，改成只留间距 */
+.knowledge-card.is-plain :deep(.el-pagination) {
+  margin-top: 14px;
+  padding: 10px 0 0;
+  border-top: 0;
+}
+
 @media (max-width: 600px) {
   .knowledge-heading :deep(h1) {
     font-size: 22px;
   }
 
   /* 窄屏两侧留白收一点，表格才放得下 */
-  .knowledge-card :deep(.data-panel) {
+  .knowledge-card:not(.is-plain) :deep(.data-panel) {
     padding: 0 12px;
   }
 }

@@ -270,6 +270,46 @@ body {
   font-variant-numeric: tabular-nums;
 }
 
+/*
+ * 页面面包屑：二级页标题上方一行小字，说明"你在哪一层、怎么回去"。
+ * 放全局是因为知识库文档、用户详情这类页面都会用，样式要一致；各页只挂类名。
+ */
+.page-breadcrumb {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-bottom: 8px;
+  color: var(--color-text-faint);
+  font-size: 13px;
+}
+
+.page-breadcrumb a {
+  color: var(--color-text-muted);
+  text-decoration: none;
+}
+
+.page-breadcrumb a:hover {
+  color: var(--color-accent);
+}
+
+/*
+ * 界面文字不允许选中：标题、面包屑、表头、标签、按钮这类"只用来看"的文字，用户不会复制，
+ * 但默认可选中会带来两个问题：鼠标移上去变成 I 形文本光标，像是在可编辑的地方；
+ * 一拖动就整页出现蓝色选区。对话回答、原文切片这些要复制的正文不在这里，保持可选中。
+ */
+.page-breadcrumb,
+.knowledge-heading,
+.data-total,
+.data-table th.el-table__cell,
+.el-table__empty-text,
+.el-pagination,
+.el-button,
+.el-tag,
+.el-form-item__label,
+.el-dialog__title {
+  user-select: none;
+}
+
 /* 细滚动条：默认滚动条太粗太显眼，收成 6px 并淡化颜色 */
 *::-webkit-scrollbar {
   width: 6px;
