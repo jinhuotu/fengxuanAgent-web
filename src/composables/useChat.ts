@@ -1,8 +1,9 @@
 /** 每个会话独立保存消息和生成任务，切换会话不取消后台流。 */
 import type { AxiosError } from 'axios'
 import { reactive } from 'vue'
-import { ChatRequestError, clearChatSessions, createChatSession, deleteChatSession, getChatSessions, interruptChat, streamChat } from '@/api/chat'
-import type { ChatEvent, ChatMessage, ChatReference, ChatSession } from '@/types/chat'
+import { ChatRequestError, clearChatSessions, createChatSession, deleteChatSession, getChatRun, getChatSessions, interruptChat, streamChat } from '@/api/chat'
+import type { AgentEvent, AgentRunTrace, ChatEvent, ChatMessage, ChatReference, ChatSession } from '@/types/chat'
+import { applyAgentEvent, isAgentEvent, traceFromReplay } from '@/utils/agentTrace'
 import { readAccountKey } from '@/utils/token'
 import { confirmRequest, createRecoveryState, latestRetryRequestId, submissionWasRejected, validateManualRetry } from '@/composables/chatRecovery'
 import { discardRejectedTurn, invalidateHistorySync, refreshConversationHistory } from '@/composables/chatHistory'
@@ -29,6 +30,11 @@ function createConversation(sessionId: number) {
   return {
     sessionId, messages: [] as ChatMessage[], draft: '', error: '', contextNotice: '',
     references: [] as ChatReference[], referencesRequestId: '',
+    // 历史校准会替换消息对象，时间线按请求号独立保存。
+    traces: {} as Record<string, AgentRunTrace>,
+    confirmedTraceInterruptions: new Set<string>(),
+    traceLoading: {} as Record<string, boolean>,
+    traceErrors: {} as Record<string, string>,
     historyPage: FIRST_PAGE, historyTotal: 0, historyVersion: 0,
     loadingHistory: false, syncingHistory: false, historySyncError: '', sending: false, active: null as ActiveRequest | null,
     ...createRecoveryState(),
@@ -109,6 +115,43 @@ async function loadHistory(state: ChatState, older = false): Promise<void> {
   await loadConversationHistory(state, state.current, older)
 }
 
+// 做什么：展开未加载或仍待纠正的工单时读取回放
+// 入参：当前页面、消息请求编号和工单编号
+// 返回：无；重复点击不重发，失败仅写到这条消息
+async function loadTrace(state: ChatState, requestId: string, runId: number): Promise<void> {
+  const conversation = state.current
+  const known = conversation.traces[requestId]
+  if (!pageIsCurrent(state) || conversation.traceLoading[requestId] || conversation.active?.requestId === requestId) return
+  if ((known?.status != null && known.status !== 5) || conversation.confirmedTraceInterruptions.has(requestId)) return
+  const sessionId = conversation.sessionId
+  // 做什么：阻止旧会话或旧账号的回放响应写回界面
+  // 入参：无，使用发起读取时保存的页面和会话
+  // 返回：仍在同页同会话时为真
+  const isCurrent = () => pageIsCurrent(state) && state.current === conversation && conversation.sessionId === sessionId
+  conversation.traceLoading[requestId] = true
+  conversation.traceErrors[requestId] = ''
+  try {
+    const detail = await getChatRun(runId, new AbortController().signal)
+    if (!isCurrent()) return
+    const trace = traceFromReplay(detail)
+    conversation.traces[requestId] = trace
+    if (trace.status === 5) conversation.confirmedTraceInterruptions.add(requestId)
+  } catch {
+    if (isCurrent()) conversation.traceErrors[requestId] = '执行记录暂不可用'
+  } finally {
+    conversation.traceLoading[requestId] = false
+  }
+}
+
+// 做什么：为还没有终态的时间线补上本地中断标记
+// 入参：所属会话和发起时的请求编号
+// 返回：无；没有时间线或已有终态时直接返回
+function settleTrace(conversation: ConversationState, requestId: string): void {
+  const trace = conversation.traces[requestId]
+  if (!trace || trace.status !== null) return
+  conversation.traces[requestId] = { ...trace, status: 5 }
+}
+
 // 做什么：找到本次请求对应的助手消息
 // 入参：所属会话和请求编号
 // 返回：助手消息；不存在时返回 undefined
@@ -138,6 +181,7 @@ async function stopGeneration(state: ChatState, conversation = state.current): P
   } catch (error) {
     recordError(state, error, conversation)
   } finally {
+    settleTrace(conversation, active.requestId)
     if (conversation.active?.requestId === active.requestId) {
       conversation.active = null
       conversation.sending = false
@@ -262,6 +306,18 @@ function appendPendingMessages(conversation: ConversationState, requestId: strin
   conversation.historyTotal += 2
 }
 
+// 做什么：把编排事件写进时间线，并关联当前助手消息
+// 入参：会话、当前助手消息和编排事件
+// 返回：无；服务器确认的中断已是终态，后续展开无需再读取
+function applyTraceEvent(conversation: ConversationState, assistant: ChatMessage, event: AgentEvent): void {
+  const requestId = assistant.request_id
+  const trace = applyAgentEvent(conversation.traces[requestId] ?? null, event)
+  conversation.traces[requestId] = trace
+  // 历史校准可能还没完成，先用流里的工单编号接通展开入口。
+  assistant.agent_run_id = trace.run_id
+  if (event.event === 'agent_done' && trace.status === 5) conversation.confirmedTraceInterruptions.add(requestId)
+}
+
 // 做什么：将流事件写入所属会话，后台事件不能污染当前展示会话
 // 入参：页面状态、所属会话、活动请求和事件
 // 返回：无；旧账号、旧请求或已取消任务的事件被忽略
@@ -273,6 +329,10 @@ function applyEvent(state: ChatState, conversation: ConversationState, active: A
   if (event.event === 'references') {
     conversation.references = event.payload.items
     conversation.referencesRequestId = active.requestId
+  }
+  // 普通事件继续使用原有消息流程，只有编排事件写入时间线。
+  if (event.event.startsWith('agent_') && isAgentEvent(event)) {
+    applyTraceEvent(conversation, assistant, event)
   }
   if (event.event === 'started') {
     assistant.id = event.payload.assistant_id
@@ -319,6 +379,7 @@ async function runRequest(state: ChatState, conversation: ConversationState, act
 // 返回：无；停止通知尚未确认时由停止流程负责校准
 async function finishRequest(state: ChatState, conversation: ConversationState, active: ActiveRequest): Promise<void> {
   if (active.stopping || conversation.active?.requestId !== active.requestId) return
+  settleTrace(conversation, active.requestId)
   conversation.active = null
   conversation.sending = false
   if (!pageIsCurrent(state)) return
@@ -450,6 +511,7 @@ export function useChat(initialSessionId: number) {
     newSession: newSession.bind(null, state), selectSession: selectSession.bind(null, state),
     deleteSession: deleteSession.bind(null, state), clearSessions: clearSessions.bind(null, state),
     loadSessions: loadSessions.bind(null, state), loadHistory: loadHistory.bind(null, state),
+    loadTrace: loadTrace.bind(null, state),
     sendMessage: sendMessage.bind(null, state), stopGeneration: stopCurrentGeneration.bind(null, state),
     checkResult: checkResult.bind(null, state), retryRequest: retryRequest.bind(null, state),
     syncHistory: syncHistory.bind(null, state),

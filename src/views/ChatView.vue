@@ -31,7 +31,7 @@ const authStore = useAuthStore()
 const initialSessionId = Number(route.query.session) || 0
 const chat = useChat(initialSessionId)
 const { state } = chat
-const { referencePreview, openReference } = useChatReferenceDrawer(() => state.selectedId, () => authStore.accountKey)
+const { referencePreview, openReference, openArtifact } = useChatReferenceDrawer(() => state.selectedId, () => authStore.accountKey)
 const generatingSessionIds = computed(listGeneratingSessionIds)
 const retryCandidate = computed(() => latestRetryRequestId(state.current))
 const conversationBusy = computed(() => state.current.sending || state.current.confirming || state.current.pendingRequestId !== null)
@@ -224,6 +224,21 @@ function buildReferenceMap(): Map<string, ChatReference[]> {
 // 返回：同一轮同一角色固定不变
 function messageKey(message: ChatMessage): string {
   return `${message.request_id}-${message.role}`
+}
+
+// 做什么：首次展开历史消息的时间线时读取回放
+// 入参：一条助手消息
+// 返回：无；无有效工单编号时不发请求
+function requestTrace(message: ChatMessage): void {
+  if (message.role !== 'assistant' || !message.agent_run_id) return
+  void chat.loadTrace(message.request_id, message.agent_run_id)
+}
+
+// 做什么：打开时间线里已存档指向的成果
+// 入参：成果编号
+// 返回：无；失败由引用抽屉统一提示
+function openAgentArtifact(artifactId: number): void {
+  void openArtifact(artifactId)
 }
 
 // 做什么：通过 Element Plus 表单校验后发送问题；还没有会话时先建一个再发
@@ -551,9 +566,13 @@ onBeforeUnmount(unmountChat)
 
           <ChatMessageItem v-for="message in state.current.messages" :key="messageKey(message)" :message="message"
             :references="messageReferences.get(messageKey(message)) ?? EMPTY_REFERENCES"
+            :trace="state.current.traces[message.request_id] ?? null"
+            :trace-loading="state.current.traceLoading[message.request_id] ?? false"
+            :trace-error="state.current.traceErrors[message.request_id] ?? ''"
             :can-retry="message.role === 'assistant' && message.request_id === retryCandidate"
             :retry-disabled="conversationBusy || state.current.loadingHistory" @retry="chat.retryRequest"
-            @open-reference="openReference" @save-artifact="openArtifactDialog" />
+            @open-reference="openReference" @save-artifact="openArtifactDialog"
+            @expand-trace="requestTrace(message)" @open-agent-artifact="openAgentArtifact" />
         </div>
       </div>
       <!-- 上翻查看旧内容时停止自动滚动，这里给一个回到最新位置的入口 -->

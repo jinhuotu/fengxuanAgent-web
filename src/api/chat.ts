@@ -1,11 +1,12 @@
 /** 普通接口复用 axios；流式 POST 通过 fetch 读取响应正文。 */
 import http from '@/api/http'
 import type { ApiResponse } from '@/types/api'
-import type { ChatClearResult, ChatDeleteResult, ChatEvent, ChatHistory, ChatPage, ChatSession, ChatRequestResult } from '@/types/chat'
+import type { ChatClearResult, ChatDeleteResult, ChatEvent, ChatHistory, ChatPage, ChatRunDetail, ChatSession, ChatRequestResult } from '@/types/chat'
 import { createEventDecoder } from '@/utils/chatStream'
 import { getToken } from '@/utils/token'
 
 const CHAT_SESSIONS_PATH = '/chat/sessions'
+const CHAT_RUNS_PATH = '/chat/runs'
 const API_PREFIX = '/api'
 const PAGE_SIZE = 20
 const STREAM_TIMEOUT_MILLISECONDS = 90000
@@ -142,6 +143,19 @@ export async function getChatRequest(sessionId: number, requestId: string, signa
   })
   if (!response.ok) await rejectResponse(response)
   const body: ApiResponse<ChatRequestResult> = await response.json()
+  return body.data
+}
+
+// 做什么：读取本人一次编排的回放记录
+// 入参：工单编号和取消信号
+// 返回：工单、工序与工具记录；失败交给该条时间线展示
+export async function getChatRun(runId: number, signal: AbortSignal): Promise<ChatRunDetail> {
+  const runSignal = AbortSignal.any([signal, AbortSignal.timeout(RESULT_TIMEOUT_MILLISECONDS)])
+  const response = await fetch(`${API_PREFIX}${CHAT_RUNS_PATH}/${runId}`, {
+    signal: runSignal, headers: { Authorization: `Bearer ${getToken()}` }, cache: 'no-store',
+  })
+  if (!response.ok) await rejectResponse(response)
+  const body: ApiResponse<ChatRunDetail> = await response.json()
   return body.data
 }
 

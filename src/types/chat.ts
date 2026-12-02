@@ -41,6 +41,7 @@ export interface ChatMessage {
   error_code: string | null
   created_at: string
   references?: ChatReference[]
+  agent_run_id?: number | null
 }
 
 export interface ChatPage<T> {
@@ -83,4 +84,119 @@ export type ChatEvent =
   | { event: 'error'; payload: { code: number; message: string } }
   | { event: 'interrupted'; payload: { message: string } }
   | { event: 'ping'; payload: Record<string, never> }
+  | AgentEvent
+
+export type AgentStepStatus = 'running' | 'ok' | 'failed' | 'skipped'
+export type AgentRunStatus = 2 | 3 | 4 | 5
+
+export interface AgentRunEventPayload {
+  run_id: number
+  kind: number
+  project_id: number | null
+  project_title: string
+  step_total: number
+}
+
+export interface AgentStepEventPayload {
+  run_id: number
+  step_id: number
+  seq: number
+  role: number
+  status: AgentStepStatus
+  attempt: number
+  artifact_id?: number | null
+  summary?: string
+  elapsed_ms?: number
+}
+
+export interface AgentToolEventPayload {
+  run_id: number
+  step_id: number
+  name: string
+  summary: string
+  count: number
+  elapsed_ms: number
+}
+
+export interface AgentDoneEventPayload {
+  run_id: number
+  status: number
+  degrade_reason: string | null
+  elapsed_ms: number
+  step_count: number
+  evidence_count: number
+  artifact_id: number | null
+}
+
+export type AgentEvent =
+  | { event: 'agent_run'; payload: AgentRunEventPayload }
+  | { event: 'agent_step'; payload: AgentStepEventPayload }
+  | { event: 'agent_tool'; payload: AgentToolEventPayload }
+  | { event: 'agent_done'; payload: AgentDoneEventPayload }
+
+export interface AgentToolTrace {
+  step_id: number
+  name: string
+  summary: string
+  count: number
+  elapsed_ms: number
+}
+
+export interface AgentStepTrace {
+  step_id: number
+  seq: number
+  role: number
+  status: AgentStepStatus
+  attempt: number
+  summary: string | null
+  elapsed_ms: number | null
+  artifact_id: number | null
+  tools: AgentToolTrace[]
+}
+
+export interface AgentRunTrace {
+  run_id: number
+  project_title: string
+  step_total: number
+  steps: AgentStepTrace[]
+  status: AgentRunStatus | null
+  degrade_reason: string | null
+  elapsed_ms: number | null
+  evidence_count: number | null
+  artifact_id: number | null
+}
+
+export interface ChatRunDetail {
+  run: {
+    id: number
+    status: number
+    project_title: string
+    step_count: number
+    degrade_reason: string | null
+    elapsed_ms: number | null
+    evidence_count: number | null
+    artifact_id?: number | null
+    [key: string]: unknown
+  }
+  steps: {
+    id: number
+    seq: number
+    role: number
+    status: number
+    attempt: number
+    summary?: string | null
+    elapsed_ms?: number | null
+    artifact_id?: number | null
+    [key: string]: unknown
+  }[]
+  tool_calls: {
+    step_id: number
+    name: string
+    params: string
+    result_count: number
+    elapsed_ms: number
+    status: number
+    [key: string]: unknown
+  }[]
+}
 

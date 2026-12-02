@@ -6,6 +6,7 @@ import { getArtifact } from '@/api/plan'
 import { knowledgeNotFoundCode, knowledgeRequestMessage } from '@/composables/knowledgeManagement'
 import type { ChatReference } from '@/types/chat'
 import { artifactReferenceDetail, documentReferenceDetail, isArtifactReference, type ReferenceDetail } from '@/utils/chatReferences'
+import { renderMarkdown } from '@/utils/markdown'
 
 const CHUNK_NOT_FOUND_CODE = 4003
 const ARTIFACT_NOT_FOUND_CODE = 6007
@@ -60,6 +61,34 @@ function isMissingReference(error: unknown): boolean {
   return code === CHUNK_NOT_FOUND_CODE || code === ARTIFACT_NOT_FOUND_CODE
 }
 
+// 做什么：读取自动存档成果的整篇内容
+// 入参：抽屉状态、成果编号和请求是否仍有效的判断
+// 返回：无；已失效成果提示后关闭，其他错误留在抽屉
+async function loadArchivedArtifact(preview: ReferencePreview, artifactId: number, isCurrent: () => boolean): Promise<void> {
+  Object.assign(preview, { visible: true, loading: true, error: '', detail: null })
+  try {
+    const artifact = await getArtifact(artifactId)
+    if (!isCurrent()) return
+    const markdown = artifact.format === 1
+    preview.detail = {
+      title: artifact.title, chips: ['成果', '自动存档'],
+      content: markdown ? '' : artifact.content, html: markdown ? renderMarkdown(artifact.content) : null,
+      quote: null, highlight: null,
+    }
+  } catch (error) {
+    if (!isCurrent()) return
+    if (knowledgeNotFoundCode(error) === ARTIFACT_NOT_FOUND_CODE) {
+      preview.loading = false
+      preview.visible = false
+      ElMessage.error('成果已失效或无权访问')
+      return
+    }
+    preview.error = knowledgeRequestMessage(error, '加载成果失败，请稍后再试')
+  } finally {
+    if (isCurrent()) preview.loading = false
+  }
+}
+
 // 做什么：给当前对话页创建引用抽屉，并在换会话或换账号时使旧请求失效
 // 入参：读取当前会话编号与登录凭证的函数
 // 返回：抽屉状态和打开动作；关闭或页面卸载后不接收旧结果
@@ -84,7 +113,15 @@ export function useChatReferenceDrawer(readSessionId: () => number, readToken: (
     return loadReference(referencePreview, reference, () => referencePreview.visible && requestNumber === latestRequest)
   }
 
+  // 做什么：按成果编号打开自动存档的整篇成果
+  // 入参：成果编号
+  // 返回：读取结束；旧响应不会覆盖后点开的引用或成果
+  function openArtifact(artifactId: number): Promise<void> {
+    const requestNumber = ++latestRequest
+    return loadArchivedArtifact(referencePreview, artifactId, () => referencePreview.visible && requestNumber === latestRequest)
+  }
+
   watch([readSessionId, readToken], closeReference, { flush: 'sync' })
   onBeforeUnmount(closeReference)
-  return { referencePreview, openReference }
+  return { referencePreview, openReference, openArtifact }
 }

@@ -10,8 +10,9 @@ const compiledRecovery = ts.transpileModule(recoverySource, { compilerOptions: {
 const historySource = await readFile(new URL('../src/composables/chatHistory.ts', import.meta.url), 'utf8')
 const compiledHistory = ts.transpileModule(historySource, { compilerOptions: { module: ts.ModuleKind.CommonJS } }).outputText
 const compiled = ts.transpileModule(source, { compilerOptions: { module: ts.ModuleKind.CommonJS } }).outputText
+// 时间线 reducer 必须注入真实模块，否则任何 agent_* 事件都会在 isAgentEvent 处抛错
 const extraModules = {}
-for (const path of ['utils/tabChannel', 'composables/chatRemote', 'composables/chatTabSync']) {
+for (const path of ['utils/tabChannel', 'composables/chatRemote', 'composables/chatTabSync', 'utils/agentTrace']) {
   const moduleSource = await readFile(new URL(`../src/${path}.ts`, import.meta.url), 'utf8')
   extraModules[`@/${path}`] = ts.transpileModule(moduleSource, { compilerOptions: { module: ts.ModuleKind.CommonJS } }).outputText
 }

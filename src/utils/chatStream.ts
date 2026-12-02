@@ -1,5 +1,5 @@
 /** SSE 解码只处理传输帧；不读取 token，不操作页面。 */
-import type { ChatEvent, ChatReference } from '@/types/chat'
+import type { AgentStepStatus, ChatEvent, ChatReference } from '@/types/chat'
 
 const MAX_FRAME_CHARACTERS = 100000
 
@@ -17,6 +17,10 @@ function validatedEvent(event: string, payload: unknown): ChatEvent {
   if (!isRecord(payload)) throw new Error('对话事件格式异常')
   if (event === 'context') return validatedContextNotice(payload)
   if (event === 'references') return validatedReferences(payload)
+  if (event === 'agent_run') return validatedAgentRun(payload)
+  if (event === 'agent_step') return validatedAgentStep(payload)
+  if (event === 'agent_tool') return validatedAgentTool(payload)
+  if (event === 'agent_done') return validatedAgentDone(payload)
   if (event === 'ping') return { event, payload: {} }
   if (event === 'delta' && typeof payload.content === 'string') return { event, payload: { content: payload.content } }
   if (event === 'started' && typeof payload.request_id === 'string' && typeof payload.assistant_id === 'number') {
@@ -32,6 +36,85 @@ function validatedEvent(event: string, payload: unknown): ChatEvent {
   throw new Error('对话事件格式异常')
 }
 
+// 做什么：检查编号、条数和耗时是否达到各自的整数下限
+// 入参：未知字段值和允许的最小值
+// 返回：符合要求的数字为真，小数或其他类型为假
+function isIntegerAtLeast(value: unknown, minimum: number): value is number {
+  return typeof value === 'number' && Number.isInteger(value) && value >= minimum
+}
+
+// 做什么：校验可空的正整数编号
+// 入参：未知的编号字段
+// 返回：正整数或 null 为真，缺省和其他值为假
+function isNullableId(value: unknown): value is number | null {
+  return value === null || isIntegerAtLeast(value, 1)
+}
+
+// 做什么：识别实时工序的四种状态
+// 入参：未知的状态字段
+// 返回：协议允许的字符串为真
+function isAgentStepStatus(value: unknown): value is AgentStepStatus {
+  return value === 'running' || value === 'ok' || value === 'failed' || value === 'skipped'
+}
+
+// 做什么：校验工单开始事件
+// 入参：已解析的载荷
+// 返回：原字段组成的事件；字段不符时抛协议错误
+function validatedAgentRun(payload: Record<string, unknown>): ChatEvent {
+  const { run_id, kind, project_id, project_title, step_total } = payload
+  if (!isIntegerAtLeast(run_id, 1) || !isIntegerAtLeast(kind, 1) || !isNullableId(project_id) ||
+      typeof project_title !== 'string' || !isIntegerAtLeast(step_total, 1)) {
+    throw new Error('对话事件格式异常')
+  }
+  return { event: 'agent_run', payload: { run_id, kind, project_id, project_title, step_total } }
+}
+
+// 做什么：校验工序编号、状态及终态才可能携带的字段
+// 入参：已解析的载荷
+// 返回：保留可选字段有无的事件；字段不符时抛协议错误
+function validatedAgentStep(payload: Record<string, unknown>): ChatEvent {
+  const { run_id, step_id, seq, role, status, attempt, artifact_id, summary, elapsed_ms } = payload
+  if (!isIntegerAtLeast(run_id, 1) || !isIntegerAtLeast(step_id, 1) || !isIntegerAtLeast(seq, 1) ||
+      !isIntegerAtLeast(attempt, 1) || !isIntegerAtLeast(role, 1) || role > 4 || !isAgentStepStatus(status) ||
+      (artifact_id !== undefined && !isNullableId(artifact_id)) ||
+      (summary !== undefined && typeof summary !== 'string') ||
+      (elapsed_ms !== undefined && !isIntegerAtLeast(elapsed_ms, 0))) {
+    throw new Error('对话事件格式异常')
+  }
+  return { event: 'agent_step', payload: {
+    run_id, step_id, seq, role, status, attempt,
+    ...(artifact_id === undefined ? {} : { artifact_id }),
+    ...(summary === undefined ? {} : { summary }),
+    ...(elapsed_ms === undefined ? {} : { elapsed_ms }),
+  } }
+}
+
+// 做什么：校验工具名称、摘要及查询统计
+// 入参：已解析的载荷
+// 返回：原字段组成的事件；字段不符时抛协议错误
+function validatedAgentTool(payload: Record<string, unknown>): ChatEvent {
+  const { run_id, step_id, name, summary, count, elapsed_ms } = payload
+  if (!isIntegerAtLeast(run_id, 1) || !isIntegerAtLeast(step_id, 1) || typeof name !== 'string' ||
+      typeof summary !== 'string' || !isIntegerAtLeast(count, 0) || !isIntegerAtLeast(elapsed_ms, 0)) {
+    throw new Error('对话事件格式异常')
+  }
+  return { event: 'agent_tool', payload: { run_id, step_id, name, summary, count, elapsed_ms } }
+}
+
+// 做什么：校验工单终态与统计数字
+// 入参：已解析的载荷
+// 返回：原字段组成的事件；字段不符时抛协议错误
+function validatedAgentDone(payload: Record<string, unknown>): ChatEvent {
+  const { run_id, status, degrade_reason, elapsed_ms, step_count, evidence_count, artifact_id } = payload
+  if (!isIntegerAtLeast(run_id, 1) || !isIntegerAtLeast(status, 2) || status > 5 ||
+      (degrade_reason !== null && typeof degrade_reason !== 'string') ||
+      !isIntegerAtLeast(elapsed_ms, 0) || !isIntegerAtLeast(step_count, 0) ||
+      !isIntegerAtLeast(evidence_count, 0) || !isNullableId(artifact_id)) {
+    throw new Error('对话事件格式异常')
+  }
+  return { event: 'agent_done', payload: { run_id, status, degrade_reason, elapsed_ms, step_count, evidence_count, artifact_id } }
+}
+
 // 做什么：校验历史裁剪提示，避免坏字段进入当前会话状态
 // 入参：未知的上下文提示对象
 // 返回：合法提示事件；字段缺失或矛盾时抛协议错误
@@ -45,23 +128,29 @@ function validatedContextNotice(payload: Record<string, unknown>): ChatEvent {
     latest_round_omitted: payload.latest_round_omitted } }
 }
 
-// 做什么：校验单条知识库引用，避免坏字段进入会话状态
+// 做什么：校验文档或成果引用，避免坏字段进入会话状态
 // 入参：未知的引用条目
 // 返回：合法时返回引用对象；字段缺失或类型不符时抛协议错误
 function validatedReference(item: unknown): ChatReference {
   if (!isRecord(item) || typeof item.heading_path !== 'string') throw new Error('对话引用事件格式异常')
-  const numbers = ['index', 'chunk_id', 'document_id', 'char_start', 'char_end', 'score'] as const
+  const numbers = ['index', 'chunk_id', 'char_start', 'char_end', 'score'] as const
   const values = numbers.map((key) => item[key])
   if (!values.every((value) => typeof value === 'number' && Number.isFinite(value))) {
     throw new Error('对话引用事件格式异常')
   }
-  const [index, chunkId, documentId, charStart, charEnd, score] = values as number[]
-  if (!Number.isInteger(index) || !Number.isInteger(chunkId) || !Number.isInteger(documentId) ||
+  const [index, chunkId, charStart, charEnd, score] = values as [number, number, number, number, number]
+  if (!Number.isInteger(index) || !Number.isInteger(chunkId) ||
       !Number.isInteger(charStart) || !Number.isInteger(charEnd) || charEnd <= charStart) {
     throw new Error('对话引用事件格式异常')
   }
-  return { index, chunk_id: chunkId, document_id: documentId, heading_path: item.heading_path,
+  const reference = { index, chunk_id: chunkId, heading_path: item.heading_path,
     char_start: charStart, char_end: charEnd, score }
+  if (item.source_kind === 2) {
+    if (item.document_id !== null || !isIntegerAtLeast(item.artifact_id, 1)) throw new Error('对话引用事件格式异常')
+    return { ...reference, document_id: null, source_kind: 2, artifact_id: item.artifact_id }
+  }
+  if (typeof item.document_id !== 'number' || !Number.isInteger(item.document_id)) throw new Error('对话引用事件格式异常')
+  return { ...reference, document_id: item.document_id }
 }
 
 // 做什么：校验本轮知识库引用事件，只保留展示所需字段

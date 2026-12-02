@@ -6,7 +6,8 @@
  */
 
 import { computed, ref } from 'vue'
-import type { ChatMessage, ChatReference } from '@/types/chat'
+import AgentTimeline from '@/components/AgentTimeline.vue'
+import type { AgentRunTrace, ChatMessage, ChatReference } from '@/types/chat'
 import { isArtifactReference } from '@/utils/chatReferences'
 import { referenceTitle } from '@/utils/knowledgeView'
 import { renderMarkdown } from '@/utils/markdown'
@@ -17,16 +18,24 @@ const props = withDefaults(defineProps<{
   canRetry?: boolean
   retryDisabled?: boolean
   references?: ChatReference[]
+  trace?: AgentRunTrace | null
+  traceLoading?: boolean
+  traceError?: string
 }>(), {
   // 做什么：给未传入引用的消息单独准备空列表
   // 入参：无
   // 返回：空数组
   references: () => [],
+  trace: null,
+  traceLoading: false,
+  traceError: '',
 })
 const emit = defineEmits<{
   retry: [requestId: string]
   openReference: [reference: ChatReference]
   saveArtifact: [message: ChatMessage]
+  expandTrace: []
+  openAgentArtifact: [artifactId: number]
 }>()
 const referencesExpanded = ref(false)
 
@@ -64,6 +73,10 @@ function toggleReferences(): void {
           AI 助手
           <span v-if="message.model" class="model-badge">{{ message.model }}</span>
         </div>
+
+        <AgentTimeline v-if="message.role === 'assistant' && (trace || message.agent_run_id)"
+          :trace="trace" :agent-run-id="message.agent_run_id ?? null" :loading="traceLoading" :error="traceError"
+          @expand="emit('expandTrace')" @open-artifact="emit('openAgentArtifact', $event)" />
 
         <div v-if="message.content" class="message-content markdown-body" v-html="renderedContent"></div>
         <span v-else-if="message.status === 'generating'" class="thinking">
