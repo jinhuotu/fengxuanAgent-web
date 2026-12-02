@@ -103,6 +103,7 @@ function stepSummary(step: AgentStepTrace): string {
 
     <p v-if="expanded && degradeText" class="agent-degrade">{{ degradeText }}</p>
     <p v-if="expanded && loading" class="agent-note" role="status">正在读取执行记录…</p>
+    <p v-if="expanded && trace?.status === null && !trace?.steps?.length" class="agent-note" role="status">正在执行，结束后自动补齐</p>
     <p v-if="expanded && error" class="agent-note" role="status">
       {{ error }}
       <button type="button" class="agent-retry" @click="retryReplay">重试</button>

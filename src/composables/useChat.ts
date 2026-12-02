@@ -34,6 +34,7 @@ function createConversation(sessionId: number) {
     traces: {} as Record<string, AgentRunTrace>,
     confirmedTraceInterruptions: new Set<string>(),
     traceLoading: {} as Record<string, boolean>,
+    tracePending: {} as Record<string, boolean>,
     traceErrors: {} as Record<string, string>,
     historyPage: FIRST_PAGE, historyTotal: 0, historyVersion: 0,
     loadingHistory: false, syncingHistory: false, historySyncError: '', sending: false, active: null as ActiveRequest | null,
@@ -115,25 +116,28 @@ async function loadHistory(state: ChatState, older = false): Promise<void> {
   await loadConversationHistory(state, state.current, older)
 }
 
-// 做什么：展开未加载或仍待纠正的工单时读取回放
-// 入参：当前页面、消息请求编号和工单编号
-// 返回：无；重复点击不重发，失败仅写到这条消息
-async function loadTrace(state: ChatState, requestId: string, runId: number): Promise<void> {
-  const conversation = state.current
+// 做什么：展开未加载或仍待纠正的工单时读取回放 / 入参：页面、请求号、工单号和自动补拉所属会话 / 返回：无；活跃请求先挂起，失败仅写到这条消息
+async function loadTrace(state: ChatState, requestId: string, runId: number, pendingConversation?: ConversationState): Promise<void> {
+  const conversation = pendingConversation ?? state.current
   const known = conversation.traces[requestId]
-  if (!pageIsCurrent(state) || conversation.traceLoading[requestId] || conversation.active?.requestId === requestId) return
+  // 做什么：确认回放可以写回所属会话 / 入参：无，使用发起时的页面和会话 / 返回：账号有效且会话仍可接收结果时为真
+  const isCurrent = () => pageIsCurrent(state)
+    && (pendingConversation ? state.conversations[conversation.sessionId] : state.current) === conversation
+  if (!isCurrent() || conversation.traceLoading[requestId]) return
+  if (conversation.active?.requestId === requestId) {
+    conversation.tracePending[requestId] = true
+    return
+  }
   if ((known?.status != null && known.status !== 5) || conversation.confirmedTraceInterruptions.has(requestId)) return
-  const sessionId = conversation.sessionId
-  // 做什么：阻止旧会话或旧账号的回放响应写回界面
-  // 入参：无，使用发起读取时保存的页面和会话
-  // 返回：仍在同页同会话时为真
-  const isCurrent = () => pageIsCurrent(state) && state.current === conversation && conversation.sessionId === sessionId
   conversation.traceLoading[requestId] = true
-  conversation.traceErrors[requestId] = ''
+  if (known?.status !== 5) conversation.traceErrors[requestId] = ''
   try {
     const detail = await getChatRun(runId, new AbortController().signal)
     if (!isCurrent()) return
     const trace = traceFromReplay(detail)
+    // 服务端仍在收尾时保留本地的中断结论和回放错误。
+    if (known?.status === 5 && trace.status === null) return
+    if (known?.status === 5) conversation.traceErrors[requestId] = ''
     conversation.traces[requestId] = trace
     if (trace.status === 5) conversation.confirmedTraceInterruptions.add(requestId)
   } catch {
@@ -143,13 +147,14 @@ async function loadTrace(state: ChatState, requestId: string, runId: number): Pr
   }
 }
 
-// 做什么：为还没有终态的时间线补上本地中断标记
-// 入参：所属会话和发起时的请求编号
-// 返回：无；没有时间线或已有终态时直接返回
-function settleTrace(conversation: ConversationState, requestId: string): void {
+// 做什么：为未结束的时间线标记中断并处理挂起的回放 / 入参：页面、所属会话和请求号 / 返回：无；缺少工单号时只清除挂起标记
+function settleTrace(state: ChatState, conversation: ConversationState, requestId: string): void {
   const trace = conversation.traces[requestId]
-  if (!trace || trace.status !== null) return
-  conversation.traces[requestId] = { ...trace, status: 5 }
+  if (trace?.status === null) conversation.traces[requestId] = { ...trace, status: 5 }
+  if (!conversation.tracePending[requestId]) return
+  delete conversation.tracePending[requestId]
+  const runId = findAssistant(conversation, requestId)?.agent_run_id ?? trace?.run_id
+  if (runId) void loadTrace(state, requestId, runId, conversation)
 }
 
 // 做什么：找到本次请求对应的助手消息
@@ -181,11 +186,11 @@ async function stopGeneration(state: ChatState, conversation = state.current): P
   } catch (error) {
     recordError(state, error, conversation)
   } finally {
-    settleTrace(conversation, active.requestId)
     if (conversation.active?.requestId === active.requestId) {
       conversation.active = null
       conversation.sending = false
     }
+    settleTrace(state, conversation, active.requestId)
     if (pageIsCurrent(state)) await loadConversationHistory(state, conversation)
   }
 }
@@ -379,9 +384,9 @@ async function runRequest(state: ChatState, conversation: ConversationState, act
 // 返回：无；停止通知尚未确认时由停止流程负责校准
 async function finishRequest(state: ChatState, conversation: ConversationState, active: ActiveRequest): Promise<void> {
   if (active.stopping || conversation.active?.requestId !== active.requestId) return
-  settleTrace(conversation, active.requestId)
   conversation.active = null
   conversation.sending = false
+  settleTrace(state, conversation, active.requestId)
   if (!pageIsCurrent(state)) return
   state.tabSync?.notify(conversation.sessionId, active.requestId)
   if (!conversation.pendingRequestId && conversation.recoveredRequestId !== active.requestId) await loadConversationHistory(state, conversation, false, true)

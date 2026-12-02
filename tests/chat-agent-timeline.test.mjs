@@ -278,6 +278,10 @@ test('starts expanded for a running trace', async () => {
   assert.match(html, /aria-expanded="true"/)
   assert.match(html, /class="agent-step-name"[^>]*>取材/)
   assert.match(html, /class="agent-step-summary"[^>]*>进行中…/)
+  const emptyTrace = await renderMessage(fold([run]), 5)
+  assert.match(emptyTrace, /class="agent-note" role="status"[^>]*>正在执行，结束后自动补齐/)
+  assert.doesNotMatch(html, /正在执行，结束后自动补齐/)
+  assert.doesNotMatch(await renderMessage(null, 5), /正在执行，结束后自动补齐/)
 })
 
 // 做什么：核对展开的时间线显示对应降级文案
@@ -479,11 +483,51 @@ test('allows another replay while the server is running and caches a confirmed i
   await chat.stopGeneration()
   await sending
   await chat.loadTrace(requestId, 5)
-  assert.equal(chat.state.current.traces[requestId].status, null)
+  assert.equal(chat.state.current.traces[requestId].status, 5)
   await chat.loadTrace(requestId, 5)
   assert.equal(chat.state.current.traces[requestId].status, 5)
   await chat.loadTrace(requestId, 5)
   assert.equal(calls, 2)
+})
+
+// 做什么：核对运行中的回放保留本地中断状态 / 入参：已停止的对话和运行中的回放 / 返回：中断状态或回放错误被改动时失败
+test('keeps a locally interrupted trace when replay is still running', async () => {
+  const { chat, requestId, sending } = await startStoppableTrace(async () => completedReplay(1))
+  await chat.stopGeneration()
+  await sending
+  const conversation = chat.state.current
+  const localTrace = conversation.traces[requestId]
+  await chat.loadTrace(requestId, 5)
+  assert.equal(conversation.traces[requestId].status, 5)
+  assert.equal(conversation.traces[requestId], localTrace)
+  assert.deepEqual(conversation.traceErrors, {})
+  assert.equal(conversation.confirmedTraceInterruptions.has(requestId), false)
+})
+
+// 做什么：核对活跃时挂起回放且停止后仅补拉一次 / 入参：挂起的流、模拟回放及另一会话 / 返回：提前请求、丢失挂起标记或写错会话时失败
+test('defers an active trace replay and fetches it once after stopping', async () => {
+  const requestedRuns = []
+  const { chat, requestId, sending } = await startStoppableTrace(async (runId) => {
+    requestedRuns.push(runId)
+    const detail = completedReplay()
+    return { ...detail, run: { ...detail.run, id: runId } }
+  })
+  const conversation = chat.state.current
+  await chat.loadTrace('stored-request', 6)
+  await chat.loadTrace(requestId, 5)
+  await chat.loadTrace(requestId, 5)
+  assert.deepEqual(requestedRuns, [6])
+  assert.equal(conversation.tracePending?.[requestId], true)
+  const assistant = conversation.messages.find((item) => item.request_id === requestId && item.role === 'assistant')
+  assistant.agent_run_id = null
+  const stopping = chat.stopGeneration()
+  await chat.selectSession(2)
+  await stopping
+  await sending
+  assert.deepEqual(requestedRuns, [6, 5])
+  assert.equal(conversation.tracePending[requestId], undefined)
+  assert.equal(conversation.traces[requestId].status, 2)
+  assert.equal(chat.state.current.traces[requestId], undefined)
 })
 
 // 做什么：核对没有工单终态的错误事件也会在流结束时收尾
