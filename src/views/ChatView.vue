@@ -93,10 +93,13 @@ const sessionSlotTarget = computed(() => (isNarrowViewport.value ? '#chat-sessio
 const referencePanelDismissed = ref(false)
 // 字数提示只在接近上限时出现，平时不占视线
 const showInputCounter = computed(() => state.current.draft.length > MAX_INPUT_LENGTH * 0.8)
+// 校验规则只在提交时生效，不挂在 blur 上。
+// 原因：生成中输入框会禁用，浏览器强制失焦会触发 blur 校验，
+// 而那时草稿已被清空，会误报「请输入问题」浮在输入框上方。
 const inputRules: FormRules = {
   draft: [
-    { required: true, whitespace: true, message: '请输入问题', trigger: 'blur' },
-    { max: MAX_INPUT_LENGTH, message: '问题最多 4000 个字符', trigger: 'blur' },
+    { required: true, whitespace: true, message: '请输入问题', trigger: [] },
+    { max: MAX_INPUT_LENGTH, message: '问题最多 4000 个字符', trigger: [] },
   ],
 }
 
@@ -226,6 +229,13 @@ function requestTrace(message: ChatMessage): void {
 // 返回：无；失败由引用抽屉统一提示
 function openAgentArtifact(artifactId: number): void {
   void openArtifact(artifactId)
+}
+
+// 做什么：用户重新输入时清掉上一次提交留下的校验提示
+// 入参：无，读取页面表单
+// 返回：无
+function clearDraftError(): void {
+  form.value?.clearValidate('draft')
 }
 
 // 做什么：通过 Element Plus 表单校验后发送问题；还没有会话时先建一个再发
@@ -663,6 +673,7 @@ onBeforeUnmount(unmountChat)
               :maxlength="MAX_INPUT_LENGTH" resize="none" aria-label="输入你的问题"
               :placeholder="composerPlaceholder"
               :disabled="conversationBusy || state.current.loadingHistory"
+              @input="clearDraftError"
               @keydown.ctrl.enter.prevent="submitQuestion" />
           </el-form-item>
           <div class="composer-toolbar">
