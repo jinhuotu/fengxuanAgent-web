@@ -85,3 +85,10 @@ export function formatStudyMinutes(minutes: number): string {
   const hours = minutes / 60
   return Number.isInteger(hours) ? `${hours} 小时` : `${hours.toFixed(1)} 小时`
 }
+
+// 做什么：把计划进度显示成百分比，没有任务时显示"暂无任务"
+// 入参：后端给的百分比与任务总数
+// 返回：有任务时形如"33%"；任务总数为零时是"暂无任务"，避免出现 0%（0/0）
+export function progressLabel(progress: number, total: number): string {
+  return total > 0 ? `${progress}%` : '暂无任务'
+}

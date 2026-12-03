@@ -21,3 +21,12 @@ export function isNearBottom(metrics: ScrollMetrics, threshold = FOLLOW_THRESHOL
   // 内容还没超出可视区时，scrollHeight 与 clientHeight 相等，差值 0，自然也属于"在底部"
   return metrics.scrollHeight - metrics.scrollTop - metrics.clientHeight <= threshold
 }
+
+// 做什么：判断回答收尾时该不该把视口送回本轮开头
+// 入参：末尾消息的当前状态、上一次状态、用户是否仍贴着底部
+// 返回：只在"生成中→已完成"且用户没主动上翻时为 true
+export function shouldRevealAnswerStart(
+  status: string | undefined, previous: string | undefined, following: boolean,
+): boolean {
+  return status === 'completed' && previous === 'generating' && following
+}

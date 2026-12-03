@@ -6,7 +6,7 @@ import { createProject, createTask, deleteProject, deleteTask, listGoals, listPr
 import ProjectBasesDialog from '@/components/plan/ProjectBasesDialog.vue'
 import type { PlanGoal, PlanProject, PlanTask, ProjectCreatePayload, TaskCreatePayload } from '@/types/plan'
 import {
-  dueLabel, formatMonthDay, PLAN_KIND, PRIORITY_NAMES, PROJECT_STATUS_NAMES, TASK_STATUS, TASK_STATUS_NAMES,
+  dueLabel, formatMonthDay, PLAN_KIND, PRIORITY_NAMES, progressLabel, PROJECT_STATUS_NAMES, TASK_STATUS, TASK_STATUS_NAMES,
 } from '@/utils/planStatus'
 
 const columns = [
@@ -233,7 +233,7 @@ onMounted(load)
           </header>
           <div class="project-progress">
             <div class="plan-progress"><span :style="{ width: `${project.progress}%` }"></span></div>
-            <span class="project-percent">{{ project.progress }}%</span>
+            <span class="project-percent">{{ progressLabel(project.progress, project.task_total) }}</span>
           </div>
           <p class="project-meta">
             {{ project.task_done }}/{{ project.task_total }} 个任务

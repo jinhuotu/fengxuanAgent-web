@@ -3,9 +3,10 @@ import { readFile } from 'node:fs/promises'
 import test from 'node:test'
 import ts from 'typescript'
 
-const [viewSource, apiSource] = await Promise.all([
+const [viewSource, apiSource, statusSource] = await Promise.all([
   readFile(new URL('../src/utils/artifactView.ts', import.meta.url), 'utf8'),
   readFile(new URL('../src/api/plan.ts', import.meta.url), 'utf8'),
+  readFile(new URL('../src/utils/planStatus.ts', import.meta.url), 'utf8'),
 ])
 
 // 做什么：把 TypeScript 源码编译成可运行的模块
@@ -19,6 +20,35 @@ function loadModule(source, dependencies = {}) {
 }
 
 const view = loadModule(viewSource)
+const status = loadModule(statusSource)
+
+// 做什么：确认成果标题优先取提问，且不同提问不撞名
+// 入参：同一个回答配两个提问
+// 返回：仍取正文首行、或两个提问得到同一标题时失败
+test('suggests artifact titles from the question', () => {
+  const content = '## 一、结论\n下面还有正文'
+  assert.equal(view.suggestArtifactTitle(content, '这个项目分成哪几层？'), '这个项目分成哪几层')
+  assert.equal(view.suggestArtifactTitle(content, '我最近有哪些成果？'), '我最近有哪些成果')
+  // 没有提问时保持原行为
+  assert.equal(view.suggestArtifactTitle(content), '一、结论')
+})
+
+// 做什么：确认超长提问被截断加省略号
+// 入参：六十个字的提问
+// 返回：长度不是 25、或没有省略号时失败
+test('truncates long questions for artifact titles', () => {
+  const title = view.questionTitle('请'.repeat(60))
+  assert.equal(title.length, 25)
+  assert.ok(title.endsWith('…'))
+})
+
+// 做什么：确认没有任务的计划显示"暂无任务"而不是 0%
+// 入参：有任务与无任务两组数值
+// 返回：无任务仍显示百分比时失败
+test('labels empty plans as having no tasks', () => {
+  assert.equal(status.progressLabel(0, 0), '暂无任务')
+  assert.equal(status.progressLabel(33, 3), '33%')
+})
 
 // 做什么：记录计划接口的调用方法、路径、请求体与参数
 // 入参：每次请求要返回的数据

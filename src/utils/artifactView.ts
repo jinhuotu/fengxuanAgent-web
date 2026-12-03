@@ -8,6 +8,8 @@ export const ARTIFACT_TITLE_LENGTH = 100
 export const ARTIFACT_CONTENT_LENGTH = 50000
 // 与后端 ARTIFACT_CHAT_TITLE_LENGTH 一致：从回答取标题时最多 30 字
 export const ARTIFACT_CHAT_TITLE_LENGTH = 30
+// 与后端 ARTIFACT_QUESTION_TITLE_LENGTH 一致：用提问生成标题时最多 24 字
+export const ARTIFACT_QUESTION_TITLE_LENGTH = 24
 const TEN_THOUSAND = 10000
 const MINUTE_MS = 60 * 1000
 const HOUR_MS = 60 * MINUTE_MS
@@ -21,10 +23,24 @@ export function formatChars(chars: number): string {
   return `${(chars / TEN_THOUSAND).toFixed(1)} 万字`
 }
 
-// 做什么：从回答正文里猜一个成果标题
-// 入参：回答正文与标题上限
-// 返回：首行去掉 Markdown 记号后的短句；正文为空时返回空串
-export function suggestArtifactTitle(content: string, limit = ARTIFACT_CHAT_TITLE_LENGTH): string {
+// 做什么：把用户提问压成一行成果标题
+// 入参：提问原文与标题上限
+// 返回：去掉首尾空白与尾部标点的单行文本；超过上限截断加省略号；提问为空时返回空串
+export function questionTitle(question: string, limit = ARTIFACT_QUESTION_TITLE_LENGTH): string {
+  const single = question.split(/\s+/).filter(Boolean).join(' ')
+  const trimmed = single.replace(/[？?。.！!：:；;，,、]+$/, '')
+  if (trimmed.length <= limit) return trimmed
+  return `${trimmed.slice(0, limit)}…`
+}
+
+// 做什么：从用户提问或回答正文猜一个成果标题
+// 入参：回答正文、本轮用户提问（可为空）与标题上限
+// 返回：提问优先；没有提问时取正文首行；两者均为空时返回空串
+export function suggestArtifactTitle(
+  content: string, question = '', limit = ARTIFACT_CHAT_TITLE_LENGTH,
+): string {
+  const fromQuestion = questionTitle(question)
+  if (fromQuestion) return fromQuestion
   const firstLine = content
     .split(/\r?\n/)
     .map((line) => line.trim())

@@ -22,7 +22,7 @@ import type { KnowledgeBase } from '@/types/knowledge'
 import type { PlanProject } from '@/types/plan'
 import { suggestArtifactTitle, ARTIFACT_TITLE_LENGTH } from '@/utils/artifactView'
 import { resolveMessageReferences, isArtifactReference } from '@/utils/chatReferences'
-import { isNearBottom } from '@/utils/chatScroll'
+import { isNearBottom, shouldRevealAnswerStart } from '@/utils/chatScroll'
 import { loadKnowledgeBasePages } from '@/utils/knowledgePages'
 import { buildComposerHint } from '@/utils/composerHint'
 import { PLAN_KIND } from '@/utils/planStatus'
@@ -504,12 +504,24 @@ const artifactSource = ref<ChatMessage | null>(null)
 const artifactProjects = ref<PlanProject[]>([])
 const artifactForm = reactive({ title: '', project_id: null as number | null })
 
+// 做什么：找出这条助手回答对应的用户提问
+// 入参：要保存的助手消息
+// 返回：它前面最近一条用户消息的正文；消息不在列表里或前面没有问题的时候返回空串
+function artifactQuestion(message: ChatMessage): string {
+  const index = state.current.messages.findIndex((item) => item.id === message.id)
+  for (let cursor = index - 1; cursor >= 0; cursor -= 1) {
+    const candidate = state.current.messages[cursor]
+    if (candidate.role === 'user') return candidate.content
+  }
+  return ''
+}
+
 // 做什么：打开"存为成果"弹窗并预填标题
 // 入参：要保存的助手消息
 // 返回：无；计划列表按需取一次
 async function openArtifactDialog(message: ChatMessage): Promise<void> {
   artifactSource.value = message
-  artifactForm.title = suggestArtifactTitle(message.content)
+  artifactForm.title = suggestArtifactTitle(message.content, artifactQuestion(message))
   artifactForm.project_id = null
   artifactDialogVisible.value = true
   if (artifactProjects.value.length) return
@@ -588,10 +600,10 @@ watch(() => state.current.messages.length, () => {
 })
 // 做什么：等回答收尾后的入口渲染，再把视口送回本轮开头
 // 入参：末尾消息的当前状态和上次状态
-// 返回：无；只在生成中变为已完成且请求编号存在时定位
+// 返回：无；用户已上翻或状态不是"生成中→已完成"时不动
 watch(() => state.current.messages.at(-1)?.status, (status, previous) => {
-  // 只认"生成中 → 已完成"这一步；加载历史时状态从 undefined 直接变 completed，必须排除
-  if (status !== 'completed' || previous !== 'generating') return
+  // 用户在本轮生成期间主动离开底部，就别把视口抢回去：让他继续读，按钮自己出现
+  if (!shouldRevealAnswerStart(status, previous, followingLatest.value)) return
   const requestId = state.current.messages.at(-1)?.request_id
   if (requestId) scrollToAnswerStart(requestId)
 })
