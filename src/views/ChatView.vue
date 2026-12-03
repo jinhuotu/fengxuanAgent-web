@@ -6,6 +6,7 @@ import { ElMessage, ElMessageBox, type FormInstance, type FormRules } from 'elem
 import { listKnowledgeBases } from '@/api/knowledge'
 import { createArtifactFromMessage, listProjects } from '@/api/plan'
 import ChatKnowledgeSelect from '@/components/ChatKnowledgeSelect.vue'
+import ChatPlanSelect from '@/components/ChatPlanSelect.vue'
 import ChatSessionList from '@/components/ChatSessionList.vue'
 import ChatEmptyState from '@/components/ChatEmptyState.vue'
 import ChatHistorySkeleton from '@/components/ChatHistorySkeleton.vue'
@@ -23,6 +24,7 @@ import { suggestArtifactTitle, ARTIFACT_TITLE_LENGTH } from '@/utils/artifactVie
 import { resolveMessageReferences, isArtifactReference } from '@/utils/chatReferences'
 import { isNearBottom } from '@/utils/chatScroll'
 import { loadKnowledgeBasePages } from '@/utils/knowledgePages'
+import { buildComposerHint } from '@/utils/composerHint'
 import { PLAN_KIND } from '@/utils/planStatus'
 import { referenceScoreLabel } from '@/utils/knowledgeView'
 const route = useRoute()
@@ -64,36 +66,21 @@ function shownKnowledgeName(): string {
   return knowledgeBases.value.find((base) => base.id === selectedKnowledgeBaseId.value)?.name ?? ''
 }
 
-// 做什么：给出输入框里的提示语，如实说明这一问会不会带知识库
-// 入参：无，使用所选库名
-// 返回：选了库提示"基于某库提问"；没选库时后端不做检索，只提示直接输入
-const composerPlaceholder = computed(shownComposerPlaceholder)
-
-// 做什么：拼出输入框的提示语
-// 入参：无
-// 返回：提示语字符串
-function shownComposerPlaceholder(): string {
-  return selectedKnowledgeName.value ? `基于「${selectedKnowledgeName.value}」提问` : '输入你的问题，直接向助手提问'
-}
-
-// 做什么：给出输入框下方的一行说明，如实说明回答的依据来源
-// 入参：无，使用所选库名
-// 返回：选了库说明依据该库；没选库说明回答来自模型自身知识
-const composerNote = computed(shownComposerNote)
-
-// 做什么：拼出输入框下方的说明文字
-// 入参：无
-// 返回：说明字符串
-function shownComposerNote(): string {
-  return selectedKnowledgeBaseId.value
-    ? '回答依据所选知识库生成，请留意核实。切换会话可并行生成。'
-    : '未选择知识库，回答来自模型自身知识，请留意核实。切换会话可并行生成。'
-}
 // 还没有会话时用户先选的库；undefined 表示没选过。发出第一问、会话建好后再替用户保存
 const pendingKnowledgeBaseId = ref<number | null | undefined>(undefined)
 const knowledgeTruncated = ref(false)
 const KNOWLEDGE_PAGE_SIZE = 50
 const KNOWLEDGE_MAX_PAGES = 4
+const planProjects = ref<PlanProject[]>([])
+const planLoading = ref(true)
+const planLoadFailed = ref(false)
+const planChanges = reactive(new Set<number>())
+const planErrors = reactive<Record<number, string>>({})
+const pendingPlanProjectId = ref<number | null | undefined>(undefined)
+const selectedPlanProjectId = computed(currentPlanProjectId)
+const selectedPlanName = computed(shownPlanName)
+const composerPlaceholder = computed(() => buildComposerHint(selectedPlanName.value, selectedKnowledgeName.value).placeholder)
+const composerNote = computed(() => buildComposerHint(selectedPlanName.value, selectedKnowledgeName.value).note)
 const MAX_INPUT_LENGTH = 4000
 // 引用列表只在流式内容变化时重算一次，模板按消息键取值
 const messageReferences = computed(buildReferenceMap)
@@ -262,6 +249,7 @@ async function submitQuestion(): Promise<void> {
     }
     state.current.draft = draft
     await applyPendingKnowledgeBase()
+    await applyPendingPlanProject()
   }
   await chat.sendMessage()
 }
@@ -396,6 +384,7 @@ async function changeKnowledgeBase(knowledgeBaseId: number | null): Promise<void
   const sessionId = state.selectedId
   if (!sessionId) {
     pendingKnowledgeBaseId.value = knowledgeBaseId
+    pendingPlanProjectId.value = undefined
     return
   }
   if (knowledgeChanges.has(sessionId)) return
@@ -409,6 +398,69 @@ async function changeKnowledgeBase(knowledgeBaseId: number | null): Promise<void
   } finally {
     knowledgeChanges.delete(sessionId)
   }
+}
+
+// 做什么：取得输入框当前应显示的计划编号
+// 入参：无，使用当前会话和空状态下的预选项
+// 返回：已保存或预选的计划编号，未选择时为 null
+function currentPlanProjectId(): number | null {
+  return state.sessions.find((session) => session.id === state.selectedId)?.plan_project_id
+    ?? pendingPlanProjectId.value ?? null
+}
+
+// 做什么：查询所选计划的标题，供输入框提示使用
+// 入参：无，使用计划列表和当前选中编号
+// 返回：计划标题，未选择或计划已失效时返回空串
+function shownPlanName(): string {
+  return planProjects.value.find((project) => project.id === selectedPlanProjectId.value)?.title ?? ''
+}
+
+// 做什么：加载本人所有可用计划作为对话选择
+// 入参：无，由服务端返回计划和顺序
+// 返回：无；失败只在计划胶囊上显示
+async function loadPlanProjects(): Promise<void> {
+  try {
+    planProjects.value = await listProjects()
+  } catch {
+    planLoadFailed.value = true
+  } finally {
+    planLoading.value = false
+  }
+}
+
+// 做什么：保存会话的计划选择，并在原会话上展示失败提示
+// 入参：计划编号或表示清除的 null
+// 返回：无；空会话只预选，保存失败时保留后端已有选择
+async function changePlanProject(projectId: number | null): Promise<void> {
+  const sessionId = state.selectedId
+  if (!sessionId) {
+    pendingPlanProjectId.value = projectId
+    pendingKnowledgeBaseId.value = undefined
+    return
+  }
+  if (planChanges.has(sessionId)) return
+  planChanges.add(sessionId)
+  delete planErrors[sessionId]
+  try {
+    await chat.updatePlanProject(projectId)
+  } catch (error) {
+    const message = isAxiosError<ApiResponse<unknown>>(error)
+      ? error.response?.data?.message
+      : error instanceof Error && error.message
+    planErrors[sessionId] = message || '计划选择保存失败，请稍后重试'
+  } finally {
+    planChanges.delete(sessionId)
+  }
+}
+
+// 做什么：首条消息发送前，保存空会话里先选好的计划
+// 入参：无，读取并清空预选值
+// 返回：无；保存失败时提示保留在计划胶囊上
+async function applyPendingPlanProject(): Promise<void> {
+  if (pendingPlanProjectId.value === undefined) return
+  const projectId = pendingPlanProjectId.value
+  pendingPlanProjectId.value = undefined
+  await changePlanProject(projectId)
 }
 
 // 存为成果：只存正文快照，不建会话依赖；标题默认取回答首行
@@ -472,6 +524,7 @@ function mountChat(): void {  // 从其他业务页进入时，内存身份可�
   narrowViewportQuery?.addEventListener('change', syncViewportWidth)
   void chat.initialize()
   void loadKnowledgeBases()
+  void loadPlanProjects()
 }
 
 // 做什么：卸载时移除事件并中断仍在进行的请求
@@ -613,11 +666,15 @@ onBeforeUnmount(unmountChat)
               @keydown.ctrl.enter.prevent="submitQuestion" />
           </el-form-item>
           <div class="composer-toolbar">
-            <!-- 知识库决定这一问去哪里找资料，所以放在输入框里、紧挨着发送，而不是页面角落 -->
+            <!-- 知识库和计划二选一，都决定这一问去哪里找资料、走不走四道工序。 -->
             <ChatKnowledgeSelect :bases="knowledgeBases" :selected-id="selectedKnowledgeBaseId" :truncated="knowledgeTruncated"
               :loading="knowledgeLoading" :failed="knowledgeLoadFailed" :error="knowledgeErrors[state.selectedId] ?? ''"
               :disabled="conversationBusy || generatingSessionIds.includes(state.selectedId) || knowledgeChanges.has(state.selectedId)"
               @change="changeKnowledgeBase" />
+            <ChatPlanSelect :projects="planProjects" :selected-id="selectedPlanProjectId"
+              :loading="planLoading" :failed="planLoadFailed" :error="planErrors[state.selectedId] ?? ''"
+              :disabled="conversationBusy || generatingSessionIds.includes(state.selectedId) || planChanges.has(state.selectedId)"
+              @change="changePlanProject" />
             <span class="composer-hint">
               Ctrl + Enter 发送
               <span v-if="showInputCounter" class="composer-count">{{ state.current.draft.length }} / {{ MAX_INPUT_LENGTH }}</span>
@@ -885,8 +942,10 @@ onBeforeUnmount(unmountChat)
 /* 工具条：左边知识库胶囊，中间快捷键提示占满剩余宽度，右边发送按钮 */
 .composer-toolbar {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 10px;
+  row-gap: 8px;
   padding: 0 2px 2px 0;
 }
 

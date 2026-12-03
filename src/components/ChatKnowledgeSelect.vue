@@ -72,6 +72,8 @@ function changeSelection(value: number | null | undefined): void {
 
 .knowledge-select {
   width: auto;
+  /* 禁用态下 Element 把文字换成绝对定位的占位层，宽度会塌成图标宽，这里兜住最小宽度 */
+  min-width: 116px;
   max-width: 260px;
 }
 

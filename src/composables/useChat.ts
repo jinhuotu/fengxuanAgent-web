@@ -9,6 +9,7 @@ import { confirmRequest, createRecoveryState, latestRetryRequestId, submissionWa
 import { discardRejectedTurn, invalidateHistorySync, refreshConversationHistory } from '@/composables/chatHistory'
 import { connectChatTabs } from '@/composables/chatTabSync'
 import { updateKnowledgeBase } from '@/composables/chatKnowledge'
+import { updatePlanProject } from '@/composables/chatPlan'
 import type { ChatTabSync } from '@/composables/chatTabSync'
 
 const FIRST_PAGE = 1
@@ -524,6 +525,10 @@ export function useChat(initialSessionId: number) {
     // 入参：知识库编号；null 表示清除
     // 返回：保存完成；失败交给页面
     updateKnowledgeBase: (knowledgeBaseId: number | null) => updateKnowledgeBase(state, knowledgeBaseId, pageIsCurrent.bind(null, state)),
+    // 做什么：将所选计划保存到当前会话
+    // 入参：计划编号；null 表示清除
+    // 返回：保存完成；失败交给页面
+    updatePlanProject: (projectId: number | null) => updatePlanProject(state, projectId, pageIsCurrent.bind(null, state)),
     startTabSync: connectChatTabs.bind(null, state, loadSessions.bind(null, state)),
     // 做什么：主动请求当前页面状态校准
     // 入参：无

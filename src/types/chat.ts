@@ -11,6 +11,7 @@ export interface ChatSession {
   active_request_id: string | null
   generation_expires_at: string | null
   knowledge_base_id?: number | null
+  plan_project_id?: number | null
 }
 
 /** 引用来源：一为知识库文档切片，二为用户成果切片。 */

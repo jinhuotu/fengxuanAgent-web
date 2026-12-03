@@ -1,5 +1,6 @@
 /** 只把保存成功的选库结果写回所属会话。 */
 import { updateSessionKnowledgeBase } from '@/api/knowledge'
+import { applySessionSelection } from '@/composables/chatSelection'
 import type { ChatState } from '@/composables/useChat'
 
 // 做什么：保存选库并就地更新原请求对应的会话
@@ -13,6 +14,5 @@ export async function updateKnowledgeBase(
   const savedSession = await updateSessionKnowledgeBase(sessionId, knowledgeBaseId)
   if (!pageIsCurrent()) return
   // 列表可能在请求期间被替换，也可能已经切换到别的会话。
-  const session = state.sessions.find((item) => item.id === sessionId)
-  if (session) session.knowledge_base_id = savedSession.knowledge_base_id
+  applySessionSelection(state.sessions, sessionId, savedSession)
 }

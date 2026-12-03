@@ -1,6 +1,7 @@
 /** 本人工作进度平台的接口封装。 */
 import http from '@/api/http'
 import type { ApiResponse } from '@/types/api'
+import type { ChatSession } from '@/types/chat'
 import type {
   ArtifactCreatePayload, ArtifactFromMessagePayload, ArtifactItem, ArtifactPage, ArtifactUpdatePayload,
   DailyLog, DailyLogPayload, DailyToday, DeletedResult, GoalCreatePayload, KeyResult, KeyResultCreatePayload,
@@ -9,6 +10,7 @@ import type {
 } from '@/types/plan'
 
 const PLAN_PATH = '/plan'
+const CHAT_SESSIONS_PATH = '/chat/sessions'
 const GOALS_PATH = '/goals'
 const PROJECTS_PATH = '/projects'
 const TASKS_PATH = '/tasks'
@@ -225,6 +227,16 @@ export async function setProjectBases(projectId: number, knowledgeBaseIds: numbe
 // 返回：今日计数、任务、进行中计划、近期文档与成果
 export async function getPlanOverview(): Promise<PlanOverview> {
   const response = await http.get<ApiResponse<PlanOverview>>(`${PLAN_PATH}${OVERVIEW_PATH}`, REQUEST)
+  return response.data.data
+}
+
+// 做什么：保存这一问按哪个计划走
+// 入参：会话编号、计划编号或表示清除的 null
+// 返回：更新后的会话；保存失败交给页面显示在胶囊上
+export async function updateSessionPlanProject(sessionId: number, projectId: number | null): Promise<ChatSession> {
+  const response = await http.put<ApiResponse<ChatSession>>(
+    `${CHAT_SESSIONS_PATH}/${sessionId}/plan-project`, { project_id: projectId }, { suppressErrorMessage: true },
+  )
   return response.data.data
 }
 
