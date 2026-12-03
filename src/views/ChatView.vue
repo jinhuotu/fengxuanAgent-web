@@ -43,6 +43,8 @@ const messageContainer = ref<HTMLElement>()
 const followingLatest = ref(true)
 // 下一帧滚动的句柄，0 表示当前没有排队中的滚动
 let scrollFrame = 0
+// 回答顶部与容器顶部之间留出的间距，别让摘要条贴着上边缘
+const ANSWER_TOP_GAP_PX = 12
 // 空引用共用同一个数组，保证没有引用的消息在流式期间不会因新数组而重复渲染
 const EMPTY_REFERENCES: ChatReference[] = []
 const knowledgeBases = ref<KnowledgeBase[]>([])
@@ -195,6 +197,28 @@ function jumpToLatest(): void {
   const container = messageContainer.value
   if (!container) return
   container.scrollTo({ top: container.scrollHeight, behavior: 'smooth' })
+}
+
+// 做什么：把消息列表滚到指定回答的顶部
+// 入参：助手消息的请求编号
+// 返回：无；容器或目标消息不存在时什么也不做
+function scrollToAnswerStart(requestId: string): void {
+  // 双帧等待：先等引用胶囊与存档入口渲染完，再等浏览器完成一次排版，量到的位置才准
+  void nextTick(() => {
+    window.requestAnimationFrame(() => {
+      const container = messageContainer.value
+      if (!container) return
+      const answers = container.querySelectorAll<HTMLElement>('.message.assistant')
+      const target = Array.from(answers).reverse()
+        .find((item) => item.dataset.requestId === requestId)
+      if (!target) return
+      // 用矩形差而不是 offsetTop：答案外层还有消息列容器，offsetParent 不一定是滚动容器
+      const offset = target.getBoundingClientRect().top - container.getBoundingClientRect().top
+      container.scrollTop += offset - ANSWER_TOP_GAP_PX
+      // 滚完重新判定一次跟随状态：停在中段时按钮该出现，答案短到一屏放得下时不该出现
+      followingLatest.value = isNearBottom(container)
+    })
+  })
 }
 
 // 做什么：把同一条消息的引用数组缓存起来，避免流式输出时每条消息都重算
@@ -561,6 +585,15 @@ watch(() => state.current.messages.length, () => {
   // 自己刚发出问题时强制恢复跟随，否则上一次"上翻"会让新提问滚出视野
   if (state.current.messages.at(-1)?.role === 'user') followingLatest.value = true
   scheduleScrollToLatest()
+})
+// 做什么：等回答收尾后的入口渲染，再把视口送回本轮开头
+// 入参：末尾消息的当前状态和上次状态
+// 返回：无；只在生成中变为已完成且请求编号存在时定位
+watch(() => state.current.messages.at(-1)?.status, (status, previous) => {
+  // 只认"生成中 → 已完成"这一步；加载历史时状态从 undefined 直接变 completed，必须排除
+  if (status !== 'completed' || previous !== 'generating') return
+  const requestId = state.current.messages.at(-1)?.request_id
+  if (requestId) scrollToAnswerStart(requestId)
 })
 watch(() => state.unauthorized, handleUnauthorized)
 watch(() => state.accountChanged, handleAccountChanged)

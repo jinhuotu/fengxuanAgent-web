@@ -63,7 +63,8 @@ function toggleReferences(): void {
 
 <template>
   <!-- 新手注意：用户消息是右侧气泡，助手回答不用气泡，像文档一样平铺，长文更好读。 -->
-  <article class="message" :class="message.role" :aria-label="message.role === 'user' ? '你' : 'AI 助手'">
+  <article class="message" :class="message.role" :aria-label="message.role === 'user' ? '你' : 'AI 助手'"
+    :data-request-id="message.request_id">
     <div v-if="message.role === 'user'" class="user-bubble">{{ message.content }}</div>
 
     <template v-else>
